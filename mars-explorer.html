@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="de" data-title-key="marsExplore">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101416">
+  <title>Rostfront · Mars erkunden</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="mars-explorer.css">
+  <script defer src="i18n.js"></script>
+  <script defer src="assets/mars/mola-4ppd.js"></script>
+  <script defer src="assets/mars/mola-valles-64ppd.js"></script>
+  <script defer src="mars-routing.js"></script>
+  <script defer src="mars-world.js"></script>
+  <script defer src="mars-life.js"></script>
+  <script defer src="mars-relief-3d.js"></script>
+  <script defer src="mars-globe.js"></script>
+  <script defer src="mars-explorer.js"></script>
+</head>
+<body>
+  <main class="shell mars-shell">
+    <header class="top">
+      <div class="brand">
+        <div class="mark" aria-hidden="true">◈</div>
+        <div><p class="eyebrow">ROSTFRONT / MOLA</p><h1 data-i18n="marsExplore">Mars erkunden</h1></div>
+      </div>
+      <div class="top-actions">
+        <select id="language" class="outline" aria-label="Sprache" data-i18n-label="language">
+          <option value="de">Deutsch</option><option value="en">English</option>
+          <option value="es">Español</option><option value="fr">Français</option><option value="zh-Hans">简体中文</option>
+        </select>
+        <button id="mode" class="outline" type="button" aria-pressed="false" disabled data-i18n="marsGround">Bodenmodus</button>
+        <button id="mars-view" class="outline" type="button" aria-pressed="false" hidden data-i18n="mars3d">3D-Ansicht</button>
+        <a class="outline" href="index.html" data-i18n="marsBack">Zur Kampagne</a>
+      </div>
+    </header>
+    <section class="field mars-field" data-i18n-label="marsTerrain">
+      <canvas id="mars-3d" hidden aria-hidden="true"></canvas>
+      <canvas id="terrain" data-i18n-label="marsTerrain"></canvas>
+      <p class="mars-loading" id="loading" role="status" data-i18n="marsLoading">Mars-Höhendaten werden geladen …</p>
+      <div id="coords" class="mars-coordinates" hidden></div>
+      <div class="mars-map-tools" id="mars-map-tools" hidden>
+        <button id="mars-zoom-in" type="button" class="outline" data-i18n-label="marsZoomIn">＋</button>
+        <button id="mars-zoom-out" type="button" class="outline" data-i18n-label="marsZoomOut">−</button>
+        <button id="mars-overview" type="button" class="outline" aria-pressed="false" data-i18n="marsOverview">Ganzer Mars</button>
+      </div>
+    </section>
+    <section class="mars-objective" id="mars-objective" hidden>
+      <div role="status">
+        <h2 id="mars-objective-title"></h2>
+        <p id="mars-objective-detail"></p>
+        <progress id="mars-objective-progress" max="1" value="0" aria-label="Vermessung" data-i18n-label="worldSurvey" hidden></progress>
+      </div>
+      <div class="mars-objective-actions">
+        <button id="mars-interact" class="outline" type="button" hidden></button>
+        <button id="mars-cancel" class="outline" type="button" data-i18n="worldCancel" hidden>Auftrag abbrechen</button>
+      </div>
+    </section>
+    <div class="mars-command">
+      <p data-i18n="marsKeys">WASD oder Pfeiltasten zum Bewegen · F für den Flugmodus · Q/E für die Flughöhe</p>
+      <div class="mars-touch" id="touch-controls" hidden>
+        <button type="button" class="outline" data-key="ArrowLeft" data-i18n-label="marsWest">←</button>
+        <button type="button" class="outline" data-key="ArrowUp" data-i18n-label="marsNorth">↑</button>
+        <button type="button" class="outline" data-key="ArrowDown" data-i18n-label="marsSouth">↓</button>
+        <button type="button" class="outline" data-key="ArrowRight" data-i18n-label="marsEast">→</button>
+        <button type="button" class="outline" data-key="KeyQ" data-i18n-label="marsClimb" hidden>＋</button>
+        <button type="button" class="outline" data-key="KeyE" data-i18n-label="marsDescend" hidden>−</button>
+      </div>
+    </div>
+    <footer class="controls">
+      <span data-i18n="marsScale">Gemessenes Marsrelief · Fiktive Außenposten und Fahrzeuge · Beschleunigte Bewegung</span>
+      <a href="https://pds-geosciences.wustl.edu/missions/mgs/megdr.html">NASA PDS · MOLA MEGDR</a>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,74 @@
+.mars-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100svh;
+  min-height: 100svh;
+  max-width: none;
+  padding: 8px clamp(8px, 1.4vw, 22px);
+}
+.mars-shell > .top { margin-bottom: 8px; }
+.mars-shell > footer.controls { margin-top: 6px; }
+.mars-field {
+  flex: 1 1 0;
+  min-height: min(480px, 62svh);
+  height: auto;
+  aspect-ratio: auto;
+  background: #141918;
+}
+#terrain, #mars-3d:not([hidden]) { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+#terrain.mars-globe-active { cursor: grab; touch-action: none; }
+#terrain.mars-globe-active:active { cursor: grabbing; }
+#mars-view[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
+.mars-loading, .mars-coordinates {
+  position: absolute;
+  padding: 8px 11px;
+  background: #121817ed;
+  border: 1px solid #857260;
+  color: #ffe2b7;
+}
+.mars-loading { top: 50%; left: 50%; max-width: 90%; transform: translate(-50%, -50%); }
+.mars-coordinates {
+  top: 12px;
+  left: 12px;
+  font: 650 .77rem/1.5 ui-monospace, monospace;
+  white-space: pre-line;
+  pointer-events: none;
+}
+.mars-map-tools { position: absolute; bottom: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 5px; }
+.mars-map-tools[hidden], .mars-objective[hidden] { display: none; }
+.mars-map-tools button { min-width: 44px; min-height: 40px; }
+.mars-map-tools [aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
+.mars-map-tools :disabled { opacity: .48; cursor: default; }
+.mars-objective {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 7px 18px;
+  padding: 8px 0 0;
+  color: var(--muted);
+}
+.mars-objective h2 { color: var(--ink); font-size: .92rem; }
+.mars-objective p { font-size: .8rem; }
+.mars-objective progress { width: min(240px, 100%); }
+.mars-objective progress[hidden] { display: none; }
+.mars-objective-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.mars-objective-actions button { min-height: 40px; }
+.mars-command {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: .82rem;
+}
+.mars-touch { display: none; gap: 5px; }
+.mars-touch button { min-width: 44px; min-height: 44px; touch-action: none; user-select: none; }
+@media (pointer: coarse), (max-width: 760px) {
+  .mars-touch:not([hidden]) { display: flex; flex-wrap: wrap; }
+  .mars-field { min-height: min(440px, 58svh); }
+  .mars-coordinates { top: 8px; left: 8px; font-size: .66rem; }
+  .mars-command > p { display: none; }
+}
