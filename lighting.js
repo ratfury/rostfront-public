@@ -83,15 +83,10 @@ const marsLighting = (() => {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (withFlare) {
-      const rayX = width * .54 - sunX;
-      const rayY = height * .48 - sunY;
       ctx.globalCompositeOperation = "screen";
-      ctx.globalAlpha = .63;
+      ctx.globalAlpha = .3;
       stamp(ctx, sunCore, sunX, sunY, span * .26);
-      stamp(ctx, flareStreak, sunX, sunY, span * .41, Math.max(2, span * .011));
-      for (const { image, offset, radius } of flareGhosts) {
-        stamp(ctx, image, sunX + rayX * offset, sunY + rayY * offset, span * radius);
-      }
+      stamp(ctx, flareStreak, sunX, sunY, span * .22, Math.max(2, span * .011));
     } else {
       stamp(ctx, rimShade, width / 2, height / 2, width * .72, height * .75);
       ctx.globalCompositeOperation = "screen";
@@ -101,5 +96,57 @@ const marsLighting = (() => {
     ctx.restore();
   }
 
-  return { paintShadows, paintSun };
+  const flareLayer = document.createElement("canvas");
+  const flareCtx = flareLayer.getContext("2d");
+  const maskCanvas = document.createElement("canvas");
+  const maskCtx = maskCanvas.getContext("2d");
+
+  function paintFlare(ctx, camera, world, units, visionRadius) {
+    const { width, height, dpr, scale, x, y } = camera;
+    const layerWidth = Math.ceil(width);
+    const layerHeight = Math.ceil(height);
+    if (flareLayer.width !== layerWidth || flareLayer.height !== layerHeight) {
+      flareLayer.width = maskCanvas.width = layerWidth;
+      flareLayer.height = maskCanvas.height = layerHeight;
+    }
+
+    maskCtx.clearRect(0, 0, layerWidth, layerHeight);
+    const radius = visionRadius * scale;
+    const innerRadius = Math.max(0, visionRadius - 30) * scale;
+    let visible = false;
+    for (const unit of units) {
+      if (unit.hp <= 0 || unit.carrier) continue;
+      const cx = (unit.x - x) * scale;
+      const cy = (unit.y - y) * scale;
+      if (cx + radius <= 0 || cy + radius <= 0 || cx - radius >= width || cy - radius >= height) continue;
+      visible = true;
+      const gradient = maskCtx.createRadialGradient(cx, cy, innerRadius, cx, cy, radius);
+      gradient.addColorStop(0, "#fff");
+      gradient.addColorStop(1, "#fff0");
+      maskCtx.fillStyle = gradient;
+      maskCtx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+    }
+    if (!visible) return;
+
+    const span = Math.min(width, height);
+    const sunX = width * (.12 - .12 * x / world.w);
+    const sunY = height * (.08 - .09 * y / world.h);
+    const rayX = width * .54 - sunX;
+    const rayY = height * .48 - sunY;
+    flareCtx.clearRect(0, 0, layerWidth, layerHeight);
+    flareCtx.globalCompositeOperation = "screen";
+    for (const { image, offset, radius } of flareGhosts) {
+      stamp(flareCtx, image, sunX + rayX * offset, sunY + rayY * offset, span * radius);
+    }
+    flareCtx.globalCompositeOperation = "destination-in";
+    flareCtx.drawImage(maskCanvas, 0, 0);
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalCompositeOperation = "screen";
+    ctx.drawImage(flareLayer, 0, 0);
+    ctx.restore();
+  }
+
+  return { paintShadows, paintSun, paintFlare };
 })();

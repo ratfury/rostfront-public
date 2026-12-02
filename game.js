@@ -11,12 +11,12 @@ const fogCtx = mapFog.getContext("2d");
 const ui = Object.fromEntries([
   "language", "restart", "retry", "relay-button", "result", "result-label", "result-title", "result-detail",
   "health", "health-value", "shield", "shield-value", "hostiles", "capture", "capture-label", "capture-value", "status",
-  "objective-title", "objective-detail", "deploy-yard", "manual-fire", "base-controls", "iron-value", "minerals-value", "power-value",
+  "objective-title", "objective-detail", "deploy-yard", "pack-yard", "manual-fire", "base-controls", "base-resources", "iron-value", "minerals-value", "power-value",
   "relay-health-row", "relay-health-value", "build-solar", "build-ironMine", "build-mineralMine", "build-workshop",
-  "build-storage", "storage-status", "repair-solar", "demolish-buildings", "confirm-demolition",
+  "build-storage", "build-outpost", "outpost-status", "storage-status", "power-status", "repair-solar", "demolish-buildings", "confirm-demolition",
   "cancel-placement", "confirm-placement",
   "patrol", "patrol-hint", "banter-caption", "build-tower", "tower-upgrades", "tower-flak", "tower-autogun", "tower-rocket",
-  "produce-mech", "produce-infantry", "produce-transport", "produce-harvester", "produce-weapons", "unit-hint", "harvest-hint", "unload", "launch-cargo", "clear-selection",
+  "produce-mech", "produce-infantry", "produce-engineer", "produce-transport", "produce-harvester", "produce-weapons", "unit-hint", "harvest-hint", "unload", "clear-selection",
 ].map((id) => [id, document.getElementById(id)]));
 
 const WORLD = { w: 2500, h: 1400 };
@@ -35,6 +35,9 @@ const RELAY_APPROACH = { x: RELAY.x, y: RELAY.y + 49 };
 const LAUNCH_PAD = { x: RELAY.x + 150, y: RELAY.y - 155, radius: 46 };
 const LAUNCH_VIEW_RADIUS = 212;
 const LIFTOFF_TIME = 3;
+// The human freighter evacuates on its own once Relay 07 is captured; the player
+// never has to fund or trigger the launch.
+const EVAC_TIME = 16;
 const START = { x: 260, y: 1060 };
 const CHECKPOINT_KEY = "rostfront.checkpoint";
 const CHECKPOINT_VERSION = 1;
@@ -59,6 +62,15 @@ const TRAIN_DWELL = 6;
 const TRAIN_HULL = 230;
 const TRAIN_CLEARANCE = 206;
 const TRAIN_BRAKING = 14;
+const TRAIN_SERVICE_BRAKING = 100;
+const TRAIN_INFANTRY_CLEARANCE = 17;
+// Distance from the locomotive centre to its front buffer; trains stop this far
+// short of a damaged rail section so the engine nose never enters the gap.
+const TRAIN_NOSE = 50;
+const TRAIN_CONTACT_SPEED = 28;
+const RAIL_VEHICLE_HALF_LENGTH = 16;
+const TRAIN_CRUISE_SPEED = 86;
+const TRAIN_ACCELERATION = TRAIN_CRUISE_SPEED / 2.4;
 const STATION_WAVES = [
   [{ x: 1911, y: 325, platform: 0 }, { x: 2405, y: 689, platform: 1 }],
   [{ x: 2015, y: 221, platform: 0 }, { x: 2483, y: 429, platform: 1 }, { x: 2249, y: 715, platform: 1 }],
@@ -69,6 +81,7 @@ const SUBSTATIONS = [
   { x: 2110, y: 905, radius: 85 },
   { x: 2360, y: 1005, radius: 85 },
 ];
+const substationSites = SUBSTATIONS.map(substationSpriteBounds);
 const STRONG_HULL = 95;
 const REINFORCE_INTERVAL = 40;
 const MAX_ACTIVE_RAIDS = 12;
@@ -86,7 +99,7 @@ const RAID_HULL = 75;
 const FORMATION_SPACING = 52;
 const RELAY_HULL = 130;
 const RELAY_POWER = 3;
-const CARGO_POWER = 2;
+const SUBSTATION_POWER = 3;
 const TRANSPORT_CAPACITY = 4;
 const BOARDING_RANGE = 33;
 const WORKSHOP_DOOR = { startY: -18, openingY: -6, apronY: 46 };
@@ -95,6 +108,7 @@ const WORKSHOP_EXIT_RADIUS = { infantry: 14, mech: 20, transport: 30, harvester:
 const UNIT_TYPES = {
   mech: { hp: PLAYER_HULL, shield: PLAYER_SHIELD, speed: 145, range: 167, damage: 15, interval: .36, iron: 25, minerals: 30, power: 1, time: 4, label: "produceMech" },
   infantry: { hp: 24, shield: 0, speed: 116, range: 125, damage: 5, interval: .51, iron: 5, minerals: 3, power: .25, time: 1.8, limit: 12, label: "produceInfantry" },
+  engineer: { hp: 28, shield: 0, speed: 110, range: 0, damage: 0, iron: 12, minerals: 6, power: .25, time: 2.4, label: "produceEngineer" },
   transport: { hp: 85, shield: 25, speed: 192, range: 0, damage: 0, iron: 30, minerals: 12, power: .5, time: 3, limit: 3, label: "produceTransport" },
   harvester: { hp: 100, shield: 0, speed: 151, range: 0, damage: 0, iron: 25, minerals: 12, power: .5, time: 3.4, label: "produceHarvester" },
 };
@@ -102,6 +116,15 @@ const WEAPON_KIT = { iron: 40, minerals: 20, power: 0, time: 4, label: "produceW
 const WORKSHOP_PRODUCTS = { ...UNIT_TYPES, weapons: WEAPON_KIT };
 const RESOURCE_RADIUS = 42;
 const PIPELINE_LIMIT = 620;
+const OUTPOST_STORAGE = { iron: 120, minerals: 90 };
+// Railway clearance: rail bed half-width (20) plus the drawn line/shadow (8).
+const RAIL_CLEARANCE = 30;
+// The railway is split into short contiguous sections that can be damaged and
+// repaired independently. Lengths are measured along the track (railPoint).
+const RAIL_SECTION_LENGTH = 64;
+const RAIL_SECTION_HP = 60;
+const RAIL_REPAIR_TIME = 4;
+const RAIL_REPAIR_RANGE = 40;
 const HARVEST_CAPACITY = 36;
 const SOLAR_REPAIR_TIME = 6;
 const SURVEY_RADIUS = 95;
@@ -112,16 +135,16 @@ const VISION_RADIUS = 278;
 const BUILDING_FOOTPRINTS = {
   yard: [84, 66], solar: [86, 38], ironMine: [62, 52],
   mineralMine: [63, 53], workshop: [86, 62], storage: [82, 58], tower: [50, 42], relay: [63, 51],
+  outpost: [70, 56],
 };
-const STRUCTURE_HULL = { yard: 220, solar: 68, ironMine: 100, mineralMine: 100, workshop: 150, storage: 145, tower: 125, relay: RELAY_HULL, ruin: 65 };
-const CARGO_COST = 20;
-const CARGO_TIME = 18;
+const STRUCTURE_HULL = { yard: 220, solar: 68, ironMine: 100, mineralMine: 100, workshop: 150, storage: 145, tower: 125, relay: RELAY_HULL, ruin: 65, outpost: 120 };
 const FACILITIES = {
   solar: { x: -82, y: -70, cost: 20, power: 6, color: "#7bcde4" },
   ironMine: { resource: "iron", cost: 15, power: -1, color: "#ffba78" },
   mineralMine: { resource: "minerals", cost: 20, power: -1, color: "#c5a6eb" },
   workshop: { x: 82, y: 70, cost: 30, power: -2, color: "#aaf2c9" },
   storage: { x: -84, y: 56, cost: 55, power: -1, color: "#c5d6a5" },
+  outpost: { cost: 45, power: 0, color: "#ffd87a" },
   tower: { cost: 35, power: -1, color: "#e9c889" },
 };
 const TOWER_MODES = {
@@ -190,6 +213,8 @@ const walls = [
   { x: 2324, y: 722, w: 118, h: 115, kind: "rock" },
 ];
 const keys = new Set();
+const BANTER_CHEAT = "mechwitz";
+let banterCheatProgress = 0;
 const movement = {
   w: [0, -1], arrowup: [0, -1], s: [0, 1], arrowdown: [0, 1],
   a: [-1, 0], arrowleft: [-1, 0], d: [1, 0], arrowright: [1, 0],
@@ -200,11 +225,12 @@ let previous = 0;
 let hudFrame = 0;
 let selectionGesture = null;
 let minimapPointer = null;
-const surveyed = { viewport: null, position: null, terrain: null, result: null, fogRevision: -1 };
+const surveyed = { viewport: null, position: null, terrain: null, result: null, fogRevision: -1, railRevision: -1 };
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angle = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
 const onField = (unit) => unit.hp > 0 && !unit.carrier;
+const isInfantry = (unit) => unit.type === "infantry" || unit.type === "engineer";
 
 function cubicPoint([x, y], [ax, ay, bx, by, endX, endY], t) {
   const rest = 1 - t;
@@ -254,6 +280,43 @@ function railPoint(offset) {
   return { x: x + (nextX - x) * fraction, y: y + (nextY - y) * fraction, angle: Math.atan2(nextY - y, nextX - x) };
 }
 
+// Measure distance along the rail at the nearest point within clearance.
+function railOffsetNear({ x, y }, clearance) {
+  let offset = null;
+  let nearest = clearance;
+  const start = Math.max(0, railIndexAtX(x - clearance) - 1);
+  for (let i = start; i < STATION_TRACK.length - 1; i++) {
+    const [ax, ay] = STATION_TRACK[i];
+    if (ax > x + clearance) break;
+    const [bx, by] = STATION_TRACK[i + 1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const length2 = dx * dx + dy * dy || 1;
+    const t = clamp(((x - ax) * dx + (y - ay) * dy) / length2, 0, 1);
+    const px = ax + dx * t;
+    const py = ay + dy * t;
+    const gap = Math.hypot(x - px, y - py);
+    if (gap < nearest) {
+      nearest = gap;
+      offset = railDistances[i] + (railDistances[i + 1] - railDistances[i]) * t;
+    }
+  }
+  return offset;
+}
+
+function makeRailSections() {
+  const sections = [];
+  for (let start = 0; start < railLength; start += RAIL_SECTION_LENGTH) {
+    const end = Math.min(railLength, start + RAIL_SECTION_LENGTH);
+    const centre = railPoint((start + end) / 2);
+    sections.push({
+      rail: true, start, end, hp: RAIL_SECTION_HP, maxHp: RAIL_SECTION_HP,
+      flash: 0, broken: false, x: centre.x, y: centre.y,
+    });
+  }
+  return sections;
+}
+
 function trainDistanceAt(elapsed) {
   for (const [index, { start, end, duration }] of trainLegs.entries()) {
     if (elapsed < duration) {
@@ -286,27 +349,86 @@ function positionTrain(train) {
 
 function tickRailTraffic(dt) {
   const trains = state.railTrains;
+  const sections = state.railSections || [];
+  for (const section of sections) section.flash = Math.max(0, section.flash - dt);
+  // Offsets where a damaged (gapped) section begins, sorted front to back.
+  const damaged = sections.filter((section) => section.hp <= 0);
+  const engineNose = trainCars[0].width / 2;
+  const lastCar = trainCars.at(-1);
+  const tail = lastCar.offset + lastCar.width / 2;
+  const trackLimit = (position) => {
+    const gap = damaged.find((section) => section.end > position - tail);
+    return gap ? Math.max(position, gap.start - TRAIN_NOSE) : railLength;
+  };
   const latest = Math.floor(state.time / TRAIN_INTERVAL);
   if (!state.railClosed) {
     for (const id of [latest - 1, latest]) {
       if (id < 0 || trains.some((train) => train.id === id)) continue;
       const position = trainDistanceAt(state.time - id * TRAIN_INTERVAL);
-      if (position !== null) trains.push(makeTrain(id, position));
+      if (position === null) continue;
+      const previousTrain = trains.at(-1);
+      const entryLimit = previousTrain ? previousTrain.position - TRAIN_CLEARANCE : railLength;
+      if (entryLimit < 0) continue;
+      trains.push(makeTrain(id, Math.min(position, entryLimit, trackLimit(0))));
+    }
+  }
+  const blockers = [];
+  const infantry = [];
+  if (dt && trains.length && !state.result) {
+    for (const unit of [...state.units, ...state.guards]) {
+      if (!onField(unit)) continue;
+      const onFoot = isInfantry(unit);
+      const offset = railOffsetNear(unit, onFoot ? TRAIN_INFANTRY_CLEARANCE : RAIL_CLEARANCE);
+      if (offset === null) continue;
+      if (onFoot) infantry.push({ unit, offset });
+      else blockers.push({ unit, offset });
     }
   }
   let limit = railLength;
   for (const train of trains) {
     const position = train.position;
+    let blockLimit = Infinity;
+    let blockerUnit = null;
+    for (const { unit, offset } of blockers) {
+      const contact = offset - engineNose - RAIL_VEHICLE_HALF_LENGTH;
+      if (!onField(unit) || offset <= position - tail || contact >= blockLimit) continue;
+      blockLimit = contact;
+      blockerUnit = unit;
+    }
+    const trafficLimit = Math.min(limit, trackLimit(position));
+    const trainLimit = Math.min(trafficLimit, blockLimit);
+    let impactSpeed = train.speed;
     if (train.hp) {
       const scheduled = trainDistanceAt(state.time - train.id * TRAIN_INTERVAL) ?? railLength;
-      train.position = Math.min(scheduled, limit);
+      let speed = Math.min(TRAIN_CRUISE_SPEED, train.speed + TRAIN_ACCELERATION * dt);
+      if (blockLimit < trafficLimit) {
+        const room = Math.max(0, blockLimit - position);
+        speed = Math.min(speed, Math.sqrt(TRAIN_CONTACT_SPEED ** 2 + 2 * TRAIN_SERVICE_BRAKING * room));
+      }
+      train.position = Math.max(position, Math.min(scheduled, trainLimit, position + speed * dt));
+      if (train.position > position) impactSpeed = speed;
       if (dt) train.speed = Math.max(0, (train.position - position) / dt);
     } else {
       const speed = Math.max(0, train.speed - TRAIN_BRAKING * dt);
-      train.position = Math.min(limit, position + (train.speed + speed) * .5 * dt);
-      train.speed = train.position >= limit ? 0 : speed;
+      train.position = Math.max(position, Math.min(trainLimit, position + (train.speed + speed) * .5 * dt));
+      train.speed = train.position >= trainLimit ? 0 : speed;
     }
     positionTrain(train);
+    if (blockerUnit && blockLimit < trafficLimit && train.position >= blockLimit && impactSpeed > 0) {
+      const engine = train.parts[0];
+      if (train.hp) damageTrain(engine, Math.round(12 + impactSpeed * .4), engine.angle);
+      damageTarget(blockerUnit, Math.round(30 + impactSpeed * .55), engine.angle, { bypassShield: true });
+      train.speed = 0;
+    }
+    if (train.position > position) {
+      const nose = train.position + engineNose;
+      // Include the area vacated by the rear during this step.
+      const rear = position - tail;
+      for (const { unit, offset } of infantry) {
+        if (offset < rear || offset > nose || !onField(unit)) continue;
+        damageTarget(unit, unit.hp + (unit.shield ?? 0), railPoint(offset).angle);
+      }
+    }
     if (!train.hp || train.position < railLength) limit = Math.max(0, train.position - TRAIN_CLEARANCE);
     for (const part of train.parts) part.flash = Math.max(0, part.flash - dt);
     if (dt) emitTrainDamage(train);
@@ -393,11 +515,9 @@ function isOnRoad(point) {
 }
 
 function makeDeposits() {
-  const substationSites = SUBSTATIONS.map(substationSpriteBounds);
   const positions = grid.filter(({ x, y }) =>
     x > 64 && x < WORLD.w - 64 && y > 64 && y < WORLD.h - 64 &&
     !blocked(x, y, RESOURCE_RADIUS) &&
-    !substationSites.some((site) => inObstacle({ x, y }, site, RESOURCE_RADIUS)) &&
     !STATION_TRACK.some(([trackX, trackY]) => Math.abs(x - trackX) < 38 && Math.abs(y - trackY) < 38) &&
     !campWalls.some((wall) => x > wall.x - 72 && x < wall.x + wall.w + 72 &&
       y > wall.y - 72 && y < wall.y + wall.h + 72));
@@ -408,7 +528,9 @@ function makeDeposits() {
     for (let i = 0; i < 9; i++) {
       const candidates = positions.filter((point) => {
         const fromStart = distance(point, START);
-        const inZone = i < 2 ? fromStart >= 166 && fromStart <= 260 : fromStart >= 300;
+        const inZone = i < 2
+          ? fromStart >= 166 && fromStart <= 260 && railSide(point) === railSide(START)
+          : fromStart >= 300;
         const mine = buildingFootprint(resource === "iron" ? "ironMine" : "mineralMine", point);
         return inZone && !reserved.some((site) => footprintsOverlap(mine, site)) &&
           deposits.every((deposit) => distance(point, deposit) >= 92);
@@ -433,11 +555,15 @@ function unitAt(point, type = "mech") {
     step: 0, lastMotion: -1, lastStomp: -1, heading: 0, flash: 0, recoil: 0,
     ...point, type, hp, shield, angle: -0.5, visualAngle: -0.5, shot: 0, quiet: 5, barrelSide: 1,
     route: [], target: null, carrier: null, boarding: null, passengers: type === "transport" ? [] : null,
-    harvest: null, mineralCargo: 0, cargoResource: null,
+    harvest: null, mineralCargo: 0, cargoResource: null, repair: null,
   };
 }
 
 function guardAt(x, y, i, raid = false, strong = false) {
+  if (state && blocked(x, y)) {
+    const position = grid[nearestCell({ x, y })];
+    if (position) { x = position.x; y = position.y; }
+  }
   return {
     x, y, home: { x, y }, hp: strong ? STRONG_HULL : raid ? RAID_HULL : GUARD_HULL, angle: 2, shot: .3 + i * .24, phase: i * 2, raid, strong,
     step: 0, lastMotion: -1, lastStomp: -1, heading: 0, flash: 0, recoil: 0, route: [], target: null,
@@ -452,22 +578,26 @@ function reset() {
   const ruins = abandonedCamps.map((camp) => makeStructure("ruin", camp, camp.name));
   state = {
     player, selected: new Set([player]), selectionFocus: null, cameraTarget: null, units: [player],
-    guards: [[850, 370], [816, 305], [849, 249]].map(([x, y], i) => guardAt(x + CAMP.x, y + CAMP.y, i)),
-    time: 0, mission: 1, capture: 0, shots: [], particles: [], debris: [], result: null, base: null, placement: null, yardPreview: false, demolition: null,
-    aiming: false, patrolDraft: null, banter: null, nextBanter: 12, relay, ruins, destroyedBuildings: [],
-    railTrains: [], railClosed: false,
+    guards: [],
+    time: 0, mission: 1, capture: 0, shots: [], particles: [], debris: [], result: null, base: null, placement: null, yardPreview: false, yardPlan: null, demolition: null,
+    evacuation: null, sabotageCue: null, selectedBuilding: null, powerNotice: null,
+    aiming: false, patrolDraft: null, banter: null, banterEnabled: false, nextBanter: 12, relay, ruins, destroyedBuildings: [],
+    railTrains: [], railClosed: false, railSections: makeRailSections(), railRevision: 0,
     buildings: [relay.footprint, ...ruins.map((ruin) => ruin.footprint)],
     explored: new Uint8Array(grid.length), visionPositions: new WeakMap(), surveyedDeposits: new Set(), fogRevision: 0,
   };
   state.deposits = makeDeposits();
   tickRailTraffic(0);
   rebuildNavigation();
+  state.guards = [[850, 370], [816, 305], [849, 249]].map(([x, y], i) => guardAt(x + CAMP.x, y + CAMP.y, i));
   keys.clear();
+  banterCheatProgress = 0;
   ui.result.hidden = true;
   fogCtx.fillStyle = "#141a1a";
   fogCtx.fillRect(0, 0, mapFog.width, mapFog.height);
   surveyed.viewport = null;
   surveyed.position = null;
+  surveyed.railRevision = -1;
   updateExploration();
   updateCamera();
   updateHud();
@@ -514,6 +644,7 @@ function blocked(x, y, padding = 12, ignore = null) {
   if (x < 15 || y < 15 || x > WORLD.w - 15 || y > WORLD.h - 15) return true;
   const point = { x, y };
   return walls.some((wall) => inObstacle(point, wall, padding)) ||
+    substationSites.some((site) => inObstacle(point, site, padding)) ||
     (state?.buildings.some((building) => building !== ignore && inObstacle(point, building, padding)) ?? false);
 }
 
@@ -524,6 +655,60 @@ function clearLine(a, b, padding = 0, ignore = null) {
     if (blocked(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, padding, ignore)) return false;
   }
   return true;
+}
+
+// The railway runs west to east, with some track sections sharing the same x.
+function railIndexAtX(x) {
+  let low = 0;
+  let high = STATION_TRACK.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (STATION_TRACK[middle][0] < x) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function railSide({ x, y }) {
+  const index = clamp(railIndexAtX(x), 1, STATION_TRACK.length - 1);
+  const [ax, ay] = STATION_TRACK[index - 1];
+  const [bx, by] = STATION_TRACK[index];
+  const trackY = ay + (by - ay) * (x - ax) / (bx - ax);
+  return Math.sign(y - trackY);
+}
+
+function nearRail(point, clearance = RAIL_CLEARANCE) {
+  const limit = clearance * clearance;
+  for (let i = railIndexAtX(point.x - clearance); i < STATION_TRACK.length; i++) {
+    const [trackX, trackY] = STATION_TRACK[i];
+    const dx = point.x - trackX;
+    if (dx <= -clearance) break;
+    const dy = point.y - trackY;
+    if (dx * dx + dy * dy < limit) return true;
+  }
+  return false;
+}
+
+function segmentCrossesRail(a, b, clearance = RAIL_CLEARANCE, spacing = 7) {
+  const count = Math.max(1, Math.ceil(distance(a, b) / spacing));
+  for (let i = 0; i <= count; i++) {
+    const t = i / count;
+    if (nearRail({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, clearance)) return true;
+  }
+  return false;
+}
+
+function polylineCrossesRail(points, clearance = RAIL_CLEARANCE, spacing = 7) {
+  for (let i = 1; i < points.length; i++) {
+    if (segmentCrossesRail(points[i - 1], points[i], clearance, spacing)) return true;
+  }
+  return false;
+}
+
+// Shared segment test that layers the optional rail check on top of clearLine.
+function routeClear(a, b, padding = 0, ignore = null, avoidRail = false) {
+  if (!clearLine(a, b, padding, ignore)) return false;
+  return !avoidRail || !segmentCrossesRail(a, b, RAIL_CLEARANCE);
 }
 
 function advance(unit, dx, dy, ignore = null) {
@@ -557,12 +742,16 @@ function advance(unit, dx, dy, ignore = null) {
   const footfall = Math.floor(unit.step);
   if (footfall !== lastFootfall) {
     unit.lastStomp = state.time;
-    const side = footfall % 2 ? 1 : -1;
+    if (unit.injury?.legs.length === 2) {
+      scatter("dust", unitPoint(unit, unit.heading, -7, 0), 3, 5, 15, .16, .37, 2, 4, unit.heading + Math.PI, 1.1);
+      return;
+    }
+    const side = unit.injury?.legs.length === 1 ? -unit.injury.legs[0] : footfall % 2 ? 1 : -1;
     const friendly = state.units.includes(unit);
-    const size = unit.type === "infantry" ? .34 : friendly ? PLAYER_SCALE : 1;
+    const size = isInfantry(unit) ? .34 : friendly ? PLAYER_SCALE : 1;
     const foot = unitPoint(unit, unit.heading, 12 * size, side * (friendly ? 19 : 14) * size);
     scatter("dust", foot, 5, 6, 25 * size, .28, .67, 5 * size, 10 * size, unit.heading + Math.PI, 1.8);
-    if (unit.type !== "infantry") gameAudio.play("step", foot, cameraFocus());
+    if (!isInfantry(unit)) gameAudio.play("step", foot, cameraFocus());
   }
 }
 
@@ -587,9 +776,43 @@ function scatter(kind, origin, count, slow, fast, short, long, small, large, hea
   }
 }
 
+function shedInfantryArmor(unit, limb, side, heading) {
+  const origin = unitPoint(unit, unit.visualAngle, limb === "arm" ? 1 : -8, side * 6);
+  state.debris.push({
+    ...origin, z: limb === "arm" ? 10 : 4,
+    dx: Math.cos(heading) * 55 - Math.sin(heading) * side * 26,
+    dy: Math.sin(heading) * 55 + Math.cos(heading) * side * 26,
+    dz: limb === "arm" ? 90 : 64, angle: heading, spin: side * 13, size: 5.2, limb,
+  });
+  scatter("spark", origin, 3, 10, 28, .12, .23, .6, 1.5, heading);
+}
+
+function injureInfantry(unit, damage, heading) {
+  if (damage < 4 || Math.random() >= .38) return;
+  const injury = unit.injury ?? { arm: 0, legs: [] };
+  const legs = [-1, 1].filter((side) => !injury.legs.includes(side));
+  const outcomes = [];
+  if (!injury.arm) outcomes.push("arm");
+  if (legs.length) outcomes.push("leg");
+  if (legs.length === 2 && damage >= 10) outcomes.push("both");
+  if (!outcomes.length) return;
+  const outcome = outcomes[Math.floor(Math.random() * outcomes.length)];
+  unit.injury = injury;
+  if (outcome === "arm") {
+    injury.arm = Math.random() < .5 ? -1 : 1;
+    shedInfantryArmor(unit, "arm", injury.arm, heading);
+  } else {
+    const lost = outcome === "both" ? legs : [legs[Math.floor(Math.random() * legs.length)]];
+    for (const side of lost) {
+      injury.legs.push(side);
+      shedInfantryArmor(unit, "leg", side, heading);
+    }
+  }
+}
+
 function explode(unit) {
   unit.wreckAt = state.time;
-  if (unit.type === "infantry") {
+  if (isInfantry(unit)) {
     unit.wreckAngle = unit.visualAngle + (Math.random() - .5) * 1.15;
     scatter("dust", unit, 6, 5, 22, .2, .5, 3, 5);
     return;
@@ -730,13 +953,13 @@ function revealArea(point, radius) {
   if (changed) state.fogRevision++;
 }
 
-function nearestCell(point, reachableFrom, occupied = []) {
+function nearestCell(point, reachableFrom, occupied = [], avoidRail = false) {
   let nearest = -1;
   let best = Infinity;
   for (let i = 0; i < grid.length; i++) {
     if (!open[i]) continue;
     const d = distance(point, grid[i]);
-    if (d >= best || (reachableFrom && !clearLine(reachableFrom, grid[i], 12)) ||
+    if (d >= best || (reachableFrom && !routeClear(reachableFrom, grid[i], 12, null, avoidRail)) ||
         occupied.some((slot) => distance(slot, grid[i]) < FORMATION_SPACING * .75)) continue;
     nearest = i;
     best = d;
@@ -744,15 +967,15 @@ function nearestCell(point, reachableFrom, occupied = []) {
   return nearest;
 }
 
-function routeTo(point, player) {
+function routeTo(point, player, avoidRail = false) {
   if (!player.hp) return;
-  const start = nearestCell(player, player);
-  const end = nearestCell(point, blocked(point.x, point.y) ? null : point);
+  const start = nearestCell(player, player, [], avoidRail);
+  const end = nearestCell(point, blocked(point.x, point.y) ? null : point, [], avoidRail);
   if (start < 0 || end < 0) return;
   const target = blocked(point.x, point.y) ? grid[end] : point;
   player.target = target;
 
-  if (clearLine(player, target, 12)) {
+  if (routeClear(player, target, 12, null, avoidRail)) {
     player.route = [target];
     return;
   }
@@ -767,7 +990,7 @@ function routeTo(point, player) {
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       if (col + dx < 0 || col + dx >= COLS || row + dy < 0 || row + dy >= ROWS) continue;
       const next = here + dx + dy * COLS;
-      if (!open[next] || parent[next] >= 0 || !clearLine(grid[here], grid[next], 12)) continue;
+      if (!open[next] || parent[next] >= 0 || !routeClear(grid[here], grid[next], 12, null, avoidRail)) continue;
       parent[next] = here;
       queue.push(next);
     }
@@ -785,7 +1008,7 @@ function routeTo(point, player) {
   player.route = [];
   let previousPoint = player;
   for (let i = 0; i < route.length; i++) {
-    while (i + 1 < route.length && clearLine(previousPoint, route[i + 1], 12)) i++;
+    while (i + 1 < route.length && routeClear(previousPoint, route[i + 1], 12, null, avoidRail)) i++;
     player.route.push(route[i]);
     previousPoint = route[i];
   }
@@ -801,7 +1024,7 @@ function moveSelection(point) {
     return;
   }
   const heading = angle(cameraFocus(), point);
-  const spacing = units.every((unit) => unit.type === "infantry") ? 31 : FORMATION_SPACING;
+  const spacing = units.every((unit) => isInfantry(unit)) ? 31 : FORMATION_SPACING;
   const acrossX = -Math.sin(heading);
   const acrossY = Math.cos(heading);
   units.sort((a, b) => (a.x - b.x) * acrossX + (a.y - b.y) * acrossY);
@@ -828,8 +1051,10 @@ function moveSelection(point) {
 function clearUnitOrders(unit) {
   unit.boarding = null;
   unit.harvest = null;
+  unit.outpostHaul = null;
   unit.attack = null;
   unit.patrol = null;
+  unit.repair = null;
   unit.target = null;
   unit.route = [];
 }
@@ -867,7 +1092,7 @@ function boardSelection(transport) {
   const reserved = state.units.filter((unit) => onField(unit) && unit.boarding === transport).length;
   const openSeats = TRANSPORT_CAPACITY - transport.passengers.length - reserved;
   const infantry = [...state.selected].filter((unit) =>
-    unit.type === "infantry" && onField(unit) && unit.boarding !== transport);
+    isInfantry(unit) && onField(unit) && unit.boarding !== transport);
   const boarding = infantry.slice(0, Math.max(0, openSeats));
   for (const unit of boarding) {
     clearUnitOrders(unit);
@@ -935,13 +1160,14 @@ function fire(from, to, damage, color) {
   const barrel = from.type === "infantry" ? 9 : friendlyUnit ? PLAYER_BARREL.forward * PLAYER_SCALE : 20;
   const offset = friendlyUnit && from.type !== "infantry" ? from.barrelSide * PLAYER_BARREL.sideways * PLAYER_SCALE : 0;
   const muzzle = unitPoint(from, heading, Math.min(distance(from, to), barrel), offset);
+  if (from.type === "tower") muzzle.y -= 36;
   gameAudio.play(friendlyUnit || from.type === "tower" ? "shot" : "guardShot", muzzle, cameraFocus());
   state.shots.push({ a: muzzle, b: { x: to.x, y: to.y }, age: 0, color });
   from.recoil = .14;
   damageTarget(to, damage, heading);
 }
 
-function damageTarget(to, damage, heading) {
+function damageTarget(to, damage, heading, { bypassShield = false } = {}) {
   if (to.ground) {
     to.hp = 0;
     scatter("dust", to, 7, 8, 39, .24, .52, 4, 9);
@@ -951,8 +1177,21 @@ function damageTarget(to, damage, heading) {
     damageTrain(to, damage, heading);
     return;
   }
+  if (to.rail) {
+    if (to.hp <= 0) return;
+    to.hp = Math.max(0, to.hp - damage);
+    to.flash = .16;
+    scatter("spark", to, 6, 22, 72, .12, .34, .8, 1.8, heading + Math.PI, 1.25);
+    if (to.hp <= 0 && !to.broken) {
+      to.broken = true;
+      state.railRevision++;
+      scatter("smoke", to, 8, 6, 24, .7, 1.6, 6, 14);
+      scatter("spark", to, 10, 30, 92, .2, .5, 1, 2.2);
+    }
+    return;
+  }
   if (state.units.includes(to)) {
-    const absorbed = Math.min(damage, to.shield);
+    const absorbed = bypassShield ? 0 : Math.min(damage, to.shield);
     to.shield -= absorbed;
     to.quiet = 0;
     damage -= absorbed;
@@ -963,7 +1202,10 @@ function damageTarget(to, damage, heading) {
     if (to.footprint) destroyStructure(to);
     else explode(to);
   }
-  else scatter(damage ? "spark" : "shield", to, 5, 22, 65, .12, .32, .8, 1.6, heading + Math.PI, 1.25);
+  else {
+    if (isInfantry(to) && onField(to)) injureInfantry(to, damage, heading);
+    scatter(damage ? "spark" : "shield", to, 5, 22, 65, .12, .32, .8, 1.6, heading + Math.PI, 1.25);
+  }
 }
 
 function finish(won, loss = "lostDetail") {
@@ -1043,6 +1285,7 @@ function serializeUnit(unit) {
   return {
     x: unit.x, y: unit.y, hp: unit.hp, shield: unit.shield, angle: unit.angle, type: unit.type,
     builder: !!unit.builder, scout: !!unit.scout,
+    injury: unit.injury,
     route: (unit.route || []).map((point) => ({ x: point.x, y: point.y })),
     patrol: unit.patrol ? { points: unit.patrol.points, leg: unit.patrol.leg } : null,
     mineralCargo: unit.mineralCargo || 0, cargoResource: unit.cargoResource || null,
@@ -1050,6 +1293,7 @@ function serializeUnit(unit) {
     passengers: unit.passengers ? unit.passengers.map((passenger) => state.units.indexOf(passenger)) : null,
     harvestDeposit: unit.harvest?.deposit ? state.deposits.indexOf(unit.harvest.deposit) : null,
     harvestReturning: !!unit.harvest?.returning,
+    outpostHaul: Boolean(unit.outpostHaul),
   };
 }
 
@@ -1064,11 +1308,17 @@ function restoreUnit(data) {
   unit.cargoResource = data.cargoResource || null;
   unit.builder = !!data.builder;
   unit.scout = !!data.scout;
+  if (isInfantry(unit) && data.injury) {
+    const legs = Array.isArray(data.injury.legs) ? [...new Set(data.injury.legs.filter((side) => side === -1 || side === 1))] : [];
+    const arm = [-1, 1].includes(data.injury.arm) ? data.injury.arm : 0;
+    if (arm || legs.length) unit.injury = { arm, legs };
+  }
   unit.carrier = null;
   unit.passengers = unit.type === "transport" ? [] : null;
   unit.boarding = null;
   unit.harvest = null;
   unit.target = null;
+  unit.repair = null;
   if (Array.isArray(data.patrol?.points) && data.patrol.points.length === 2 &&
       data.patrol.points.every((point) => point && Number.isFinite(point.x) && Number.isFinite(point.y))) {
     const points = data.patrol.points.map(({ x, y }) => ({ x: clampPosX(x), y: clampPosY(y) }));
@@ -1079,6 +1329,7 @@ function restoreUnit(data) {
   unit._passengers = data.passengers || null;
   unit._harvestDeposit = data.harvestDeposit != null ? data.harvestDeposit : null;
   unit._harvestReturning = !!data.harvestReturning;
+  unit.outpostHaul = type === "harvester" && data.outpostHaul === true ? { retryAt: 0 } : null;
   return unit;
 }
 
@@ -1105,6 +1356,16 @@ function serializeGuard(guard) {
   return {
     x: guard.x, y: guard.y, hp: guard.hp, angle: guard.angle, shot: guard.shot, phase: guard.phase, raid: !!guard.raid, strong: !!guard.strong,
   };
+}
+
+// A small, fixed human garrison that stays behind to cover the freighter's
+// departure. Spawned once, only after Relay 07 is captured, so it never affects
+// the relay countdown. guardAt snaps each bot to a legal, unblocked position.
+function spawnLaunchDefenders() {
+  const offsets = [[-58, 24], [56, 30], [-4, 54]];
+  offsets.forEach(([dx, dy]) => {
+    state.guards.push(guardAt(LAUNCH_PAD.x + dx, LAUNCH_PAD.y + dy, state.guards.length));
+  });
 }
 
 function mission2Guards() {
@@ -1134,9 +1395,31 @@ function tickStationAttack(dt) {
     state.guards.push(bot);
     attack.active.push(bot);
   }
+  // The first human wave is preceded by sabotage: a fixed, valid rail section
+  // near the station is torn up. Engineers can repair it with the existing
+  // system; it never blocks the platform/wave victory requirement.
+  if (attack.next === 0) sabotageRailNearStation();
   attack.next++;
   attack.wait = STATION_WAVE_WARNING;
   return false;
+}
+
+// Damage one intact rail section close to the station using the same rail
+// destruction path as combat damage, with a clear cue for the player.
+function sabotageRailNearStation() {
+  const target = railPoint(trainStops[1] + 40);
+  let best = null;
+  let bestGap = MISSION_ZONES[0].radius;
+  for (const section of state.railSections) {
+    if (section.hp <= 0) continue;
+    const gap = Math.hypot(section.x - target.x, section.y - target.y);
+    if (gap < bestGap) { bestGap = gap; best = section; }
+  }
+  if (!best) return;
+  damageTarget(best, best.hp, target.angle);
+  revealArea(best, 130);
+  gameAudio.play("explosion", best, cameraFocus());
+  state.sabotageCue = { section: best, until: state.time + 9 };
 }
 
 function mission3Guards() {
@@ -1181,30 +1464,29 @@ function updateReinforcements() {
 }
 
 function serializeBase(base) {
-  const mines = {};
-  for (const type of base.built) {
-    if (FACILITIES[type]?.resource && base.mines[type]) mines[type] = serializeDeposit(base.mines[type]);
-  }
   return {
     x: base.x, y: base.y,
     built: Array.from(base.built),
     positions: base.positions,
-    mines,
-    pipelines: base.pipelines,
+    repeatableFacilities: state.buildings.filter(({ type }) => repeatableFacility(type)).map(({ structure }) => ({
+      type: structure.type, x: structure.x, y: structure.y, hp: structure.hp, mode: structure.mode,
+      deposit: structure.deposit ? serializeDeposit(structure.deposit) : undefined,
+      remoteMine: structure.remoteMine || undefined,
+    })),
     solarFields: [...base.solarFields].map(({ x, y, hp, broken, failAt, repairAt }) => ({
       x, y, hp, broken, failAt: Number.isFinite(failAt) ? failAt : null, repairAt,
     })),
     facilityHull: Object.fromEntries(state.buildings
-      .filter(({ type }) => type !== "solar" && Object.hasOwn(FACILITIES, type))
+      .filter(({ type }) => type !== "solar" && !repeatableFacility(type) && Object.hasOwn(FACILITIES, type))
       .map(({ type, structure }) => [type, structure.hp])),
     ironMineStarted: base.ironMineStarted,
-    towerMode: base.tower?.mode,
     weapons: !!base.weapons,
     captured: !!base.captured,
     production: base.production ? { type: base.production.type, remaining: base.production.remaining } : null,
     relay: base.relay ? { x: base.relay.x, y: base.relay.y, hp: base.relay.hp } : null,
     yard: base.yard ? { x: base.yard.x, y: base.yard.y, hp: base.yard.hp } : null,
     iron: base.iron, minerals: base.minerals,
+    outpostStock: base.built.has("outpost") ? base.outpostStock : undefined,
   };
 }
 
@@ -1213,11 +1495,15 @@ function restoreBase(data) {
     x: clampPosX(data.x), y: clampPosY(data.y),
     built: new Set((Array.isArray(data.built) ? data.built : []).filter((type) => Object.hasOwn(FACILITIES, type) || type === "yard")),
     positions: data.positions && typeof data.positions === "object" ? data.positions : {},
-    mines: {}, pipelines: Array.isArray(data.pipelines) ? data.pipelines : [],
+    yard: null, pipelines: [],
+    outpostStock: {
+      iron: clamp(clampResource(data.outpostStock?.iron), 0, OUTPOST_STORAGE.iron),
+      minerals: clamp(clampResource(data.outpostStock?.minerals), 0, OUTPOST_STORAGE.minerals),
+    },
     solarFields: new Set(),
     iron: clampResource(data.iron), minerals: clampResource(data.minerals),
     production: null, weapons: !!data.weapons,
-    cargo: null, liftoff: null,
+    liftoff: null,
     captured: !!data.captured,
     ironMineStarted: data.ironMineStarted ?? data.built.includes("ironMine"),
   };
@@ -1232,14 +1518,6 @@ function restoreBase(data) {
   if (data.production && data.production.type) {
     base.production = { type: data.production.type, remaining: Math.max(0, data.production.remaining || 0), exiting: null };
   }
-  for (const type of base.built) {
-    const facility = FACILITIES[type];
-    if (facility?.resource && data.mines && data.mines[type]) {
-      const deposit = restoreDeposit(data.mines[type]);
-      const found = state.deposits.find((field) => field.resource === deposit.resource && field.x === deposit.x && field.y === deposit.y);
-      base.mines[type] = found || deposit;
-    }
-  }
   for (const field of data.solarFields || []) {
     const solar = makeStructure("solar", field);
     if (Number.isFinite(field.hp)) solar.hp = clampHull(field.hp, solar.hp);
@@ -1249,6 +1527,38 @@ function restoreBase(data) {
     base.solarFields.add(solar);
   }
   return base;
+}
+
+function restoreRepeatableFacilities(data) {
+  const { base } = state;
+  const legacy = () => [...base.built].filter(repeatableFacility).map((type) => ({
+    type, hp: data.facilityHull?.[type], mode: type === "tower" ? data.towerMode : undefined,
+    deposit: data.mines?.[type], ...(!FACILITIES[type].resource ? data.positions?.[type] : {}),
+  }));
+  const savedFacilities = Array.isArray(data.repeatableFacilities) ? data.repeatableFacilities : legacy();
+  for (const type of [...base.built].filter(repeatableFacility)) base.built.delete(type);
+  for (const saved of savedFacilities) {
+    if (!saved || !repeatableFacility(saved.type)) continue;
+    const { type } = saved;
+    const resource = FACILITIES[type].resource;
+    const plot = resource ? saved.deposit : saved;
+    if (!plot || !Number.isFinite(plot.x) || !Number.isFinite(plot.y)) continue;
+    const deposit = resource ? restoreDeposit({ ...plot, resource }) : null;
+    const position = deposit || { x: clampPosX(plot.x), y: clampPosY(plot.y) };
+    if (state.buildings.some((site) => site.type === type &&
+        site.structure.x === position.x && site.structure.y === position.y)) continue;
+    const structure = makeStructure(type, position);
+    if (Number.isFinite(saved.hp)) structure.hp = clampHull(saved.hp, structure.hp);
+    if (!structure.hp) continue;
+    if (deposit) {
+      structure.remoteMine = saved.remoteMine === true;
+      structure.deposit = state.deposits.find((field) => field.resource === resource &&
+        field.x === deposit.x && field.y === deposit.y) || deposit;
+    }
+    if (type === "tower" && Object.hasOwn(TOWER_MODES, saved.mode)) structure.mode = saved.mode;
+    state.buildings.push(structure.footprint);
+    base.built.add(type);
+  }
 }
 
 function restoreExploration(data) {
@@ -1282,6 +1592,7 @@ function saveCheckpoint(nextMission = state.mission) {
     rail: {
       closed: state.railClosed,
       trains: state.railTrains.map(({ id, hp, position, speed }) => ({ id, hp, position, speed })),
+      sections: (state.railSections || []).map(({ hp }) => ({ hp })),
     },
   };
   memoryCheckpoint = JSON.stringify(data);
@@ -1383,6 +1694,18 @@ function restoreMission(data) {
   state.result = null;
   state.time = Math.max(0, data.time);
   state.railClosed = data.rail?.closed === true;
+  // Rebuild the fixed sections, then re-apply saved damage. Older checkpoints
+  // without section data simply start with every section intact.
+  state.railSections = makeRailSections();
+  const savedSections = Array.isArray(data.rail?.sections) ? data.rail.sections : [];
+  state.railRevision = 0;
+  for (const [index, section] of state.railSections.entries()) {
+    const saved = savedSections[index];
+    if (saved && Number.isFinite(saved.hp)) section.hp = clamp(saved.hp, 0, section.maxHp);
+    section.broken = section.hp <= 0;
+    if (section.broken) state.railRevision++;
+  }
+  surveyed.railRevision = -1;
   const savedTrains = Array.isArray(data.rail?.trains) ? data.rail.trains : [];
   state.railTrains = savedTrains.filter((train) => train && Number.isInteger(train.id) && train.id >= 0 &&
     [train.hp, train.position, train.speed].every(Number.isFinite))
@@ -1405,6 +1728,9 @@ function restoreMission(data) {
   state.cameraTarget = null;
   state.guards = [];
   state.stationAttack = state.mission === 2 ? { next: 0, wait: null, active: [] } : null;
+  state.evacuation = null;
+  state.sabotageCue = null;
+  state.powerNotice = null;
   state.zones = (state.mission === 3 ? SUBSTATIONS : MISSION_ZONES).map((zone) => ({ x: zone.x, y: zone.y, radius: zone.radius, held: 0 }));
   state.base = restoreBase(data.base);
   state.relay = state.base.relay;
@@ -1417,17 +1743,17 @@ function restoreMission(data) {
   state.buildings = [state.base.relay.footprint];
   if (state.base.yard) state.buildings.push(state.base.yard.footprint);
   for (const type of state.base.built) {
-    const position = FACILITIES[type]?.resource ? state.base.mines[type] : state.base.positions[type];
+    if (!FACILITIES[type] || repeatableFacility(type)) continue;
+    const position = state.base.positions[type];
     if (!position) continue;
     const structure = makeStructure(type, position);
     const hull = data.base.facilityHull?.[type];
     if (Number.isFinite(hull)) structure.hp = clampHull(hull, structure.hp);
-    if (type === "tower") {
-      if (Object.hasOwn(TOWER_MODES, data.base.towerMode)) structure.mode = data.base.towerMode;
-      state.base.tower = structure;
-    }
     state.buildings.push(structure.footprint);
   }
+  restoreRepeatableFacilities(data.base);
+  state.selectedBuilding = null;
+  state.yardPlan = null;
   state.buildings.push(...[...state.base.solarFields].map((solar) => solar.footprint));
   state.buildings.push(...state.ruins.filter((ruin) => ruin.hp).map((ruin) => ruin.footprint));
   state.explored = restoreExploration(data.explored);
@@ -1456,6 +1782,9 @@ function restoreMission(data) {
   ui.result.hidden = true;
   setMissionHeader();
   rebuildNavigation();
+  // Replan saved pipes against the intact railway: keep still-valid links
+  // individually and omit legacy paths that can no longer reach the yard.
+  state.base.pipelines = planPipelines(state.base);
   state.guards = state.mission === 3 ? mission3Guards() : mission2Guards();
   updateExploration();
   updateCamera();
@@ -1492,7 +1821,7 @@ function moveUnit(unit, dt, speed, manual = false) {
 
 function startHarvest(deposit) {
   const { base } = state;
-  if (!base) return false;
+  if (!base?.yard) return false;
   const harvesters = [...state.selected].filter((unit) => unit.type === "harvester" && onField(unit));
   if (!harvesters.length) return false;
   for (const unit of harvesters) {
@@ -1504,8 +1833,64 @@ function startHarvest(deposit) {
   return true;
 }
 
+function startOutpostHaul() {
+  const harvesters = [...state.selected].filter((unit) => unit.type === "harvester" && onField(unit));
+  for (const unit of harvesters) {
+    clearUnitOrders(unit);
+    unit.outpostHaul = { retryAt: 0 };
+  }
+  return harvesters.length > 0;
+}
+
+function tickOutpostHaul(unit) {
+  const { base } = state;
+  if (!base?.yard) {
+    unit.route = [];
+    unit.target = null;
+    return;
+  }
+  const outpost = miningOutpost();
+  if (!outpost) {
+    clearUnitOrders(unit);
+    if (unit.mineralCargo) unit.harvest = { deposit: null, returning: true, retryAt: 0 };
+    return;
+  }
+  const resource = unit.mineralCargo ? unit.cargoResource :
+    ["iron", "minerals"].find((type) => base.outpostStock[type] > 0 && base[type] < storageCapacity(base, type));
+  if (!resource) {
+    unit.route = [];
+    unit.target = null;
+    return;
+  }
+  const goal = unit.mineralCargo ? base.yard : outpost;
+  if (distance(unit, goal) > 85 || railSide(unit) !== railSide(goal)) {
+    if (!unit.route.length && state.time >= unit.outpostHaul.retryAt) {
+      routeTo(goal, unit);
+      unit.outpostHaul.retryAt = state.time + .75;
+    }
+    return;
+  }
+  unit.route = [];
+  unit.target = null;
+  unit.outpostHaul.retryAt = 0;
+  if (!unit.mineralCargo) {
+    const free = storageCapacity(base, resource) - base[resource];
+    const payload = Math.min(HARVEST_CAPACITY, base.outpostStock[resource], free);
+    base.outpostStock[resource] -= payload;
+    unit.mineralCargo = payload;
+    unit.cargoResource = resource;
+    return;
+  }
+  const free = Math.max(0, storageCapacity(base, resource) - base[resource]);
+  const delivered = Math.min(free, unit.mineralCargo);
+  base[resource] += delivered;
+  unit.mineralCargo -= delivered;
+  if (unit.mineralCargo <= 0) unit.cargoResource = null;
+}
+
 function tickHarvest(unit, dt) {
   const { base } = state;
+  if (!base.yard) return;
   const order = unit.harvest;
   const { deposit } = order;
   if (!order.returning && deposit.remaining <= 0) {
@@ -1582,8 +1967,8 @@ function attackPosition(unit, target, range) {
 
 function shootTarget(unit, target, spec) {
   unit.angle = angle(unit, target);
-  unit.shot = spec.interval;
-  const bonus = state.base?.weapons ? (unit.type === "infantry" ? 2 : 3) : 0;
+  unit.shot = spec.interval * (unit.injury?.arm ? 1.35 : 1);
+  const bonus = state.base?.weapons ? (isInfantry(unit) ? 2 : 3) : 0;
   fire(unit, target, spec.damage + bonus, "#ff6661");
 }
 
@@ -1606,17 +1991,92 @@ function tickAttack(unit, spec) {
   }
 }
 
+function railSectionAt(point, threshold = 32) {
+  const sections = state.railSections;
+  if (!sections) return null;
+  let best = null;
+  let bestGap = threshold;
+  for (const section of sections) {
+    for (let offset = section.start; offset <= section.end; offset += 12) {
+      const sample = railPoint(offset);
+      const gap = Math.hypot(sample.x - point.x, sample.y - point.y);
+      if (gap < bestGap) { bestGap = gap; best = section; }
+    }
+    const tail = railPoint(section.end);
+    const gap = Math.hypot(tail.x - point.x, tail.y - point.y);
+    if (gap < bestGap) { bestGap = gap; best = section; }
+  }
+  return best;
+}
+
+function issueRepairAt(point) {
+  const engineers = [...state.selected].filter((unit) => unit.type === "engineer" && onField(unit));
+  if (!engineers.length) return false;
+  const section = railSectionAt(point);
+  if (!section || section.hp > 0 || !isExplored(section)) return false;
+  for (const unit of engineers) {
+    clearUnitOrders(unit);
+    unit.repair = { section, progress: 0, retryAt: 0 };
+  }
+  updateHud();
+  return true;
+}
+
+function tickRepair(mech, dt) {
+  const order = mech.repair;
+  const section = order.section;
+  if (!section || section.hp > 0) {
+    mech.repair = null;
+    mech.route = [];
+    mech.target = null;
+    return;
+  }
+  if (distance(mech, section) > RAIL_REPAIR_RANGE) {
+    order.progress = 0;
+    if (!mech.route.length && state.time >= order.retryAt) {
+      routeTo(section, mech);
+      order.retryAt = state.time + .6;
+    }
+    return;
+  }
+  mech.route = [];
+  mech.target = null;
+  mech.angle = angle(mech, section);
+  order.progress += dt;
+  if (state.time >= (order.nextSpark ?? 0)) {
+    const point = unitPoint(mech, mech.angle, 14, 0);
+    scatter("spark", point, 2, 16, 48, .1, .26, .6, 1.4, mech.angle, .8);
+    order.nextSpark = state.time + .3;
+  }
+  if (order.progress < RAIL_REPAIR_TIME) return;
+  section.hp = section.maxHp;
+  section.broken = false;
+  section.flash = 0;
+  state.railRevision++;
+  scatter("spark", section, 8, 24, 70, .16, .4, .8, 1.8);
+  mech.repair = null;
+  updateHud();
+}
+
 function tickUnit(mech, dt) {
   if (!onField(mech)) return;
   const type = UNIT_TYPES[mech.type];
   const manual = state.selected.has(mech) && keys.size > 0;
   if (manual) clearUnitOrders(mech);
   if (mech.boarding && tickBoarding(mech)) return;
+  if (mech.outpostHaul) tickOutpostHaul(mech);
   if (mech.harvest && state.base) tickHarvest(mech, dt);
-  tickPatrol(mech);
-  const speed = mech.type === "transport" && isOnRoad(mech) ? type.speed * TRANSPORT_ROAD_SPEED : type.speed;
-  moveUnit(mech, dt, speed, manual);
-  if (mech.type === "infantry") {
+  if (mech.repair) tickRepair(mech, dt);
+  const patrolTarget = mech.patrol && canAttack(mech) ? firingTarget(mech, state.guards, type.range) : null;
+  const resumePatrol = mech.patrol?.engaged && !patrolTarget && mech.route.length > 0;
+  if (mech.patrol) mech.patrol.engaged = Boolean(patrolTarget);
+  if (!patrolTarget && !resumePatrol) tickPatrol(mech);
+  let speed = mech.type === "transport" && isOnRoad(mech) ? type.speed * TRANSPORT_ROAD_SPEED : type.speed;
+  const legsLost = mech.injury?.legs.length ?? 0;
+  if (legsLost) speed *= legsLost === 1 ? .66 : .31;
+  if (patrolTarget) mech.angle = angle(mech, patrolTarget);
+  else moveUnit(mech, dt, speed, manual);
+  if (isInfantry(mech)) {
     const facing = state.time - mech.lastMotion < .12 ? mech.heading : mech.angle;
     const delta = facing - mech.visualAngle;
     mech.visualAngle += Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dt * 13);
@@ -1632,7 +2092,7 @@ function tickUnit(mech, dt) {
     return;
   }
   if (mech.shot > 0) return;
-  const target = firingTarget(mech, state.guards, type.range) || trainFiringTarget(mech, type.range);
+  const target = patrolTarget || firingTarget(mech, state.guards, type.range) || trainFiringTarget(mech, type.range);
   if (target) shootTarget(mech, target, type);
 }
 
@@ -1649,6 +2109,14 @@ function firingTarget(unit, candidates, range, ownFootprint = null) {
 
 function tickGuard(bot, dt) {
   if (!bot.hp) return;
+  if (blocked(bot.x, bot.y)) {
+    const position = grid[nearestCell(bot)];
+    if (!position) return;
+    bot.x = position.x;
+    bot.y = position.y;
+    if (!bot.raid) bot.home = { ...position };
+    if (bot.target) routeTo(bot.target, bot);
+  }
   bot.flash = Math.max(0, bot.flash - dt);
   bot.recoil = Math.max(0, bot.recoil - dt);
   bot.shot -= dt;
@@ -1679,8 +2147,12 @@ function tickGuard(bot, dt) {
   }
 }
 
+function repeatableFacility(type) {
+  return type === "tower" || Boolean(FACILITIES[type]?.resource);
+}
+
 function facilityPosition(base, type) {
-  return FACILITIES[type].resource ? base.mines[type] : base.positions[type];
+  return base.positions[type];
 }
 
 function suggestedFacilityPosition(base, type) {
@@ -1690,17 +2162,20 @@ function suggestedFacilityPosition(base, type) {
 
 function pipePorts(type, position, facing) {
   const [width, height] = BUILDING_FOOTPRINTS[type];
-  const footprint = state.buildings.find((building) => building.type === type);
+  const footprint = state.buildings.find((building) => building.type === type &&
+    building.structure.x === position.x && building.structure.y === position.y);
   return [[-1, 0], [1, 0], [0, -1], [0, 1]]
     .map(([dx, dy]) => ({
       inlet: { x: position.x + dx * width / 4, y: position.y + dy * height / 4 },
       approach: { x: position.x + dx * (width / 2 + 17), y: position.y + dy * (height / 2 + 17) },
     }))
-    .filter(({ inlet, approach }) => !blocked(approach.x, approach.y) && clearLine(inlet, approach, 4, footprint))
+    .filter(({ inlet, approach }) => !blocked(approach.x, approach.y) && !nearRail(approach) &&
+      clearLine(inlet, approach, 4, footprint) && !segmentCrossesRail(inlet, approach, RAIL_CLEARANCE))
     .sort((a, b) => distance(a.approach, facing) - distance(b.approach, facing));
 }
 
 function makePipeline(sourceType, source, destinationType, destination, colors) {
+  if (railSide(source) !== railSide(destination)) return null;
   const outlets = pipePorts(sourceType, source, destination);
   const inlets = pipePorts(destinationType, destination, source);
   let best = null;
@@ -1709,12 +2184,13 @@ function makePipeline(sourceType, source, destinationType, destination, colors) 
       const minimum = distance(from.inlet, from.approach) + distance(from.approach, to.approach) + distance(to.approach, to.inlet);
       if (minimum > PIPELINE_LIMIT || (best && minimum >= best.length)) continue;
       const guide = { ...from.approach, hp: 1, route: [], target: null };
-      if (clearLine(from.approach, to.approach, 12)) guide.route = [to.approach];
+      if (routeClear(from.approach, to.approach, 12, null, true)) guide.route = [to.approach];
       else {
-        routeTo(to.approach, guide);
+        routeTo(to.approach, guide, true);
         if (!guide.target) continue;
       }
       const points = [from.inlet, from.approach, ...guide.route, to.inlet];
+      if (polylineCrossesRail(points)) continue;
       let length = 0;
       const segments = [];
       for (let i = 1; i < points.length; i++) {
@@ -1726,31 +2202,44 @@ function makePipeline(sourceType, source, destinationType, destination, colors) 
         length += span;
       }
       if (length <= PIPELINE_LIMIT && (!best || length < best.length)) {
-        best = { points: points.map(({ x, y }) => [x, y]), colors, segments, length, sourceType, destinationType };
+        best = { points: points.map(({ x, y }) => [x, y]), colors, segments, length,
+          sourceType, destinationType, sourceX: source.x, sourceY: source.y };
       }
     }
   }
   return best;
 }
 
+function miningOutpost() {
+  return state.buildings.find(({ type, structure }) => type === "outpost" && structure.hp > 0)?.structure;
+}
+
+function minePipeline(base, mine) {
+  return base.pipelines.find((pipe) => pipe.sourceType === mine.type && pipe.sourceX === mine.x && pipe.sourceY === mine.y);
+}
+
 function planPipelines(base) {
   const pipes = [];
-  const colors = [];
-  for (const type of ["ironMine", "mineralMine"]) {
-    const mine = base.mines[type];
-    if (!mine) continue;
-    const color = FACILITIES[type].color;
-    colors.push(color);
-    const pipe = makePipeline(type, mine, "yard", base, [color]);
-    if (!pipe) return null;
-    pipes.push(pipe);
+  const palette = new Set();
+  const outpost = miningOutpost();
+  for (const { type, structure } of state.buildings) {
+    if (!structure.deposit) continue;
+    const colors = [FACILITIES[type].color];
+    const yardPipe = makePipeline(type, structure, "yard", base, colors);
+    if (yardPipe) {
+      pipes.push(yardPipe);
+      palette.add(colors[0]);
+    } else if (outpost) {
+      const outpostPipe = makePipeline(type, structure, "outpost", outpost, colors);
+      if (outpostPipe) pipes.push(outpostPipe);
+    }
   }
+  const colors = [...palette];
   if (!colors.length) return pipes;
   for (const type of ["workshop", "storage"]) {
     if (!base.built.has(type)) continue;
     const pipe = makePipeline("yard", base, type, facilityPosition(base, type), colors);
-    if (!pipe) return null;
-    pipes.push(pipe);
+    if (pipe) pipes.push(pipe);
   }
   return pipes;
 }
@@ -1763,7 +2252,7 @@ function canPlaceBuilding(type, position, exclude = null) {
   const site = buildingFootprint(type, position);
   if (site.x < 15 || site.y < 15 || site.x + site.w > WORLD.w - 15 || site.y + site.h > WORLD.h - 15) return false;
   const overlaps = (other) => footprintsOverlap(site, other);
-  return !walls.some(overlaps) && !state.buildings.some(overlaps) &&
+  return !walls.some(overlaps) && !substationSites.some(overlaps) && !state.buildings.some(overlaps) &&
     !STATION_TRACK.some(([x, y]) => inObstacle({ x, y }, site, 18)) &&
     !state.deposits.some((field) => (field !== position || !FACILITIES[type]?.resource) && Math.hypot(
       field.x - clamp(field.x, site.x, site.x + site.w),
@@ -1774,12 +2263,15 @@ function canPlaceBuilding(type, position, exclude = null) {
 
 function mineFitsYard(type, deposit, yard, exclude = null) {
   return deposit.remaining > 0 && distance(yard, deposit) <= PIPELINE_LIMIT &&
+    railSide(deposit) === railSide(yard) &&
     canPlaceBuilding(type, deposit, exclude) &&
     !footprintsOverlap(buildingFootprint(type, deposit), buildingFootprint("yard", yard));
 }
 
 function canPlaceMine(type, deposit) {
-  return state.surveyedDeposits.has(deposit) && isExplored(deposit) && mineFitsYard(type, deposit, state.base);
+  const outpost = miningOutpost();
+  return state.surveyedDeposits.has(deposit) && isExplored(deposit) &&
+    (mineFitsYard(type, deposit, state.base) || (outpost && mineFitsYard(type, deposit, outpost)));
 }
 
 function missingSurvey() {
@@ -1792,7 +2284,9 @@ function missingSurvey() {
 
 function canDeploy() {
   const { player, base, result } = state;
-  if (base || result || !player.hp || distance(player, RELAY) < 280 || !surveyExit(player)) return false;
+  if (base?.yard || result || !player.builder || !onField(player)) return false;
+  if (base) return !player.route.length && !keys.size && Boolean(relocatedYardPlan());
+  if (distance(player, RELAY) < 280 || !surveyExit(player)) return false;
   return canPlaceBuilding("yard", player, player) &&
     ["ironMine", "mineralMine"].every((type) => state.deposits.some((deposit) =>
     deposit.resource === FACILITIES[type].resource && mineFitsYard(type, deposit, player, player)));
@@ -1805,16 +2299,104 @@ function surveyExit(yard) {
     .find((point) => !blocked(point.x, point.y));
 }
 
+function relocatedYardPlan() {
+  const { player, base, buildings } = state;
+  if (!canPlaceBuilding("yard", player, player)) return null;
+  const { x, y } = player;
+  const cached = state.yardPlan;
+  if (cached?.x === x && cached.y === y && cached.buildings === buildings) return cached.plan;
+  const plan = planRelocatedYard(player, base);
+  state.yardPlan = { x, y, buildings, plan };
+  return plan;
+}
+
+function planRelocatedYard(player, base) {
+  const { x, y } = player;
+  const candidate = { ...base, x, y };
+  const existingSolar = [...base.solarFields].filter((field) => solarCableRoute(base, field));
+  if (existingSolar.some((field) => !solarCableRoute(candidate, field))) return null;
+
+  const yard = makeStructure("yard", candidate);
+  const previousOpen = open;
+  state.buildings.push(yard.footprint);
+  open = open.slice();
+  try {
+    rebuildNavigation(false);
+    const workshop = candidate.positions.workshop;
+    const exiting = candidate.production?.exiting;
+    if (workshop && !workshopExitRoute(workshop)) return null;
+    if (exiting && !workshopRouteClear(exiting, exiting.route)) return null;
+    const pipelines = planPipelines(candidate);
+    const disconnected = base.pipelines.some((existing) => !pipelines.some((pipe) =>
+      pipe.sourceType === existing.sourceType && pipe.destinationType === existing.destinationType &&
+      (pipe.sourceType === "yard" || (pipe.sourceX === existing.sourceX && pipe.sourceY === existing.sourceY))));
+    return disconnected ? null : { yard, pipelines };
+  } finally {
+    state.buildings.pop();
+    open = previousOpen;
+  }
+}
+
+function packYard() {
+  const { base } = state;
+  if (state.result || !base?.yard?.hp || state.selectedBuilding !== base.yard) return;
+  const yard = base.yard;
+  const builder = { ...unitAt({ x: yard.x, y: yard.y }, "mech"), builder: true };
+  builder.hp *= yard.hp / STRUCTURE_HULL.yard;
+  builder.shield = 0;
+  base.yard = null;
+  state.buildings = state.buildings.filter((site) => site !== yard.footprint);
+  for (const unit of state.units) {
+    if (!unit.harvest?.returning) continue;
+    unit.route = [];
+    unit.target = null;
+  }
+  state.units.push(builder);
+  state.player = builder;
+  state.aiming = false;
+  state.patrolDraft = null;
+  state.placement = null;
+  state.demolition = null;
+  state.yardPreview = false;
+  state.yardPlan = null;
+  keys.clear();
+  cancelSelectionGesture();
+  rebuildNavigation();
+  selectUnits([builder], true);
+  updateHud();
+}
+
 function deployYard() {
   if (!canDeploy()) return;
+  if (state.base) {
+    const { base, player } = state;
+    const { yard, pipelines } = relocatedYardPlan();
+    yard.hp *= player.hp / UNIT_TYPES.mech.hp;
+    base.yard = yard;
+    base.x = yard.x;
+    base.y = yard.y;
+    base.pipelines = pipelines;
+    for (const field of base.solarFields) solarCableRoutes.delete(field);
+    state.buildings.push(yard.footprint);
+    state.units = state.units.filter((unit) => unit !== player);
+    state.yardPreview = false;
+    state.yardPlan = null;
+    keys.clear();
+    rebuildNavigation();
+    const scout = state.units.find((unit) => unit.scout && onField(unit));
+    selectUnits(scout ? [scout] : [], Boolean(scout));
+    updateExploration();
+    updateHud();
+    return;
+  }
   gameAudio.activate();
   state.yardPreview = false;
   const { x, y } = state.player;
   const exit = surveyExit(state.player);
   state.base = {
-    x, y, built: new Set(), positions: {}, mines: {}, pipelines: [], iron: 55, minerals: 0, production: null, weapons: false,
+    x, y, built: new Set(), positions: {}, pipelines: [], outpostStock: { iron: 0, minerals: 0 }, iron: 55, minerals: 0, production: null, weapons: false,
     ironMineStarted: false, solarFields: new Set(),
-    cargo: null, liftoff: null, captured: false,
+    liftoff: null, captured: false,
     relay: state.relay,
   };
   const scout = { ...unitAt(exit, "infantry"), scout: true };
@@ -1832,12 +2414,18 @@ function deployYard() {
 
 function powerBudget(base) {
   let capacity = base.captured ? RELAY_POWER : 0;
-  let demand = base.cargo === null ? 0 : CARGO_POWER;
+  if (state.mission === 3 && state.zones) {
+    for (const zone of state.zones) if (zone.held >= 1) capacity += SUBSTATION_POWER;
+  }
+  let demand = 0;
   for (const field of base.solarFields) {
     if (!field.broken) capacity += FACILITIES.solar.power;
   }
-  for (const type of base.built) demand -= FACILITIES[type].power;
-  if (base.tower) demand += towerMode(base.tower).power;
+  for (const { type, structure } of state.buildings) {
+    if (!FACILITIES[type] || type === "solar") continue;
+    demand -= FACILITIES[type].power;
+    if (type === "tower") demand += towerMode(structure).power;
+  }
   for (const unit of state.units) {
     if (unit.hp > 0 && !unit.scout) demand += UNIT_TYPES[unit.type].power;
   }
@@ -1846,6 +2434,7 @@ function powerBudget(base) {
 }
 
 function hasOperatingPower(base) {
+  if (!base.yard) return false;
   const { capacity, demand } = powerBudget(base);
   return capacity >= demand;
 }
@@ -1873,13 +2462,16 @@ function updateSolar(base) {
 
 function announceSolarFailure(base) {
   const { capacity, demand } = powerBudget(base);
-  gameAudio.ready(capacity > 0 && capacity >= demand ? "solarReserveCall" : "powerOutageCall", { priority: true });
+  const key = capacity > 0 && capacity >= demand ? "solarReserveCall" : "powerOutageCall";
+  state.powerNotice = { key, until: state.time + 10 };
+  gameAudio.ready(key, { priority: true });
 }
 
 function canBuild(type) {
   const { base, result } = state;
-  if (!base || result || base.built.has(type) || base.iron < FACILITIES[type].cost) return false;
+  if (!base?.yard || result || (!repeatableFacility(type) && base.built.has(type)) || base.iron < FACILITIES[type].cost) return false;
   if (type === "solar") return true;
+  if (type === "outpost") return base.built.has("workshop");
   if ((type === "storage" || type === "workshop") && !base.ironMineStarted) return false;
   const { capacity, demand } = powerBudget(base);
   return demand - FACILITIES[type].power <= capacity;
@@ -1888,14 +2480,14 @@ function canBuild(type) {
 function planFacilityPlacement(type, position) {
   const { base } = state;
   const built = new Set(base.built);
-  const mines = { ...base.mines };
   const positions = { ...base.positions };
   if (type !== "solar") {
     built.add(type);
-    if (FACILITIES[type].resource) mines[type] = position;
-    else positions[type] = position;
+    if (!repeatableFacility(type)) positions[type] = position;
   }
-  const { footprint } = makeStructure(type, position);
+  const structure = makeStructure(type, position);
+  if (FACILITIES[type].resource) structure.deposit = position;
+  const { footprint } = structure;
   const previousOpen = open;
   // Test pipe routing against the proposed footprint without changing live unit orders.
   open = open.slice();
@@ -1915,8 +2507,25 @@ function planFacilityPlacement(type, position) {
     const exiting = base.production?.exiting;
     if (workshop && !workshopExitRoute(workshop)) return { error: "workshopDoorNeedsSpace" };
     if (exiting && !workshopRouteClear(exiting, exiting.route)) return { error: "workshopDoorNeedsSpace" };
-    const pipelines = planPipelines({ ...base, built, mines, positions });
-    return pipelines ? { footprint, built, mines, positions, pipelines } : { error: "pipelineTooLong" };
+    const pipelines = planPipelines({ ...base, built, positions });
+    if (base.pipelines.some((existing) => !pipelines.some((pipe) =>
+      pipe.sourceType === existing.sourceType && pipe.destinationType === existing.destinationType &&
+      pipe.sourceX === existing.sourceX && pipe.sourceY === existing.sourceY))) {
+      return { error: "pipelineTooLong" };
+    }
+    if (type === "solar") {
+      if (!solarCableRoute(base, position)) return { error: "pipelineTooLong" };
+    } else if (FACILITIES[type].resource) {
+      if (!pipelines.some((pipe) => pipe.sourceType === type && pipe.sourceX === position.x && pipe.sourceY === position.y)) {
+        return { error: "pipelineTooLong" };
+      }
+    } else if (type === "workshop" || type === "storage") {
+      if (railSide(base) !== railSide(position) ||
+          (pipelines.some((pipe) => pipe.destinationType === "yard") && !pipelines.some((pipe) => pipe.destinationType === type))) {
+        return { error: "pipelineTooLong" };
+      }
+    }
+    return { footprint, built, positions, pipelines };
   } finally {
     state.buildings.pop();
     open = previousOpen;
@@ -1934,7 +2543,10 @@ function placementAt(point) {
   if (!isExplored(position)) return { position, error: "placementUnexplored" };
   if (resource && !deposit) return { position, error: "minePlacementBlocked" };
   if (deposit?.remaining <= 0) return { position, error: "depositEmpty" };
-  if (deposit && distance(state.base, deposit) > PIPELINE_LIMIT) return { position, error: "pipelineTooLong" };
+  if (deposit && ![state.base, miningOutpost()].some((anchor) => anchor &&
+      distance(anchor, deposit) <= PIPELINE_LIMIT && railSide(anchor) === railSide(deposit))) {
+    return { position, error: "pipelineTooLong" };
+  }
   if (!canPlaceBuilding(type, position)) return { position, error: "buildingPlacementBlocked" };
 
   const cached = placement.plan;
@@ -1958,14 +2570,13 @@ function buildFacility(point) {
   state.buildings.push(plan.footprint);
   base.iron -= FACILITIES[type].cost;
   base.built = plan.built;
-  base.mines = plan.mines;
   base.positions = plan.positions;
   base.pipelines = plan.pipelines;
-  if (type === "ironMine") base.ironMineStarted = true;
-  if (type === "tower") {
-    base.tower = plan.footprint.structure;
-    revealArea(base.tower, 245);
+  if (plan.footprint.structure.deposit) {
+    plan.footprint.structure.remoteMine = minePipeline(base, plan.footprint.structure)?.destinationType === "outpost";
   }
+  if (type === "ironMine") base.ironMineStarted = true;
+  if (type === "tower") revealArea(plan.footprint.structure, 245);
   if (type === "solar") {
     const field = plan.footprint.structure;
     Object.assign(field, { broken: false, failAt: nextSolarFailure(), repairAt: null });
@@ -1982,7 +2593,8 @@ function chooseFacility(type) {
     cancelPlacement();
     return;
   }
-  if (!canBuild(type)) return;
+  if (!canBuild(type) || (type === "outpost" && state.selectedBuilding !== state.base.yard)) return;
+  state.selectedBuilding = null;
   state.demolition = null;
   state.aiming = false;
   state.patrolDraft = null;
@@ -2009,7 +2621,7 @@ function cancelPlacement() {
 function canProduce(type) {
   const { base, result, units } = state;
   const spec = WORKSHOP_PRODUCTS[type];
-  if (!base || result || !base.built.has("workshop") || base.production ||
+  if (!base?.yard || result || !base.built.has("workshop") || base.production ||
       base.iron < spec.iron || base.minerals < spec.minerals) return false;
   const { capacity, demand } = powerBudget(base);
   if (demand + spec.power > capacity) return false;
@@ -2017,9 +2629,9 @@ function canProduce(type) {
   return !spec.limit || units.filter((unit) => unit.hp && unit.type === type).length < spec.limit;
 }
 
-function demolitionRefund(type) {
+function demolitionRefund({ type, structure }) {
   const cost = FACILITIES[type].cost;
-  if (type === "solar" || state.base.mines[type]?.remaining === 0) return cost;
+  if (type === "solar" || structure.deposit?.remaining === 0) return cost;
   return Math.floor(cost / 2);
 }
 
@@ -2027,9 +2639,10 @@ function demolishFacility(site, refund = true) {
   const { base } = state;
   if (!base || state.result || !state.buildings.includes(site) || !FACILITIES[site.type]) return;
   const { type } = site;
-  if (refund) base.iron += demolitionRefund(type);
+  if (refund) base.iron += demolitionRefund(site);
   if (type === "solar") base.solarFields.delete(site.structure);
-  if (type === "tower") base.tower = null;
+  if (type === "outpost") base.outpostStock = { iron: 0, minerals: 0 };
+  if (state.selectedBuilding === site.structure) state.selectedBuilding = null;
   if (type === "workshop" && base.production) {
     if (refund) {
       const spent = WORKSHOP_PRODUCTS[base.production.type];
@@ -2038,18 +2651,19 @@ function demolishFacility(site, refund = true) {
     }
     base.production = null;
   }
-  base.built.delete(type);
-  delete base.mines[type];
-  delete base.positions[type];
   state.buildings = state.buildings.filter((building) => building !== site);
+  if (!state.buildings.some((building) => building.type === type)) {
+    base.built.delete(type);
+    delete base.positions[type];
+  }
   rebuildNavigation();
-  base.pipelines = planPipelines(base) ?? base.pipelines.filter((pipe) =>
-    pipe.sourceType !== type && pipe.destinationType !== type);
+  base.pipelines = planPipelines(base);
   state.demolition = null;
   updateHud();
 }
 
 function destroyStructure(structure) {
+  if (state.selectedBuilding === structure) state.selectedBuilding = null;
   explode(structure);
   state.destroyedBuildings.push(structure);
   state.fogRevision++;
@@ -2067,28 +2681,26 @@ function destroyStructure(structure) {
 }
 
 function repairSolar() {
-  if (state.result || !state.base) return;
-  for (const field of state.base.solarFields) {
-    if (field.broken && field.repairAt === null) field.repairAt = state.time + SOLAR_REPAIR_TIME;
-  }
+  const field = state.selectedBuilding;
+  if (state.result || field?.type !== "solar" || !field.hp || !field.broken || field.repairAt !== null) return;
+  field.repairAt = state.time + SOLAR_REPAIR_TIME;
   updateHud();
-}
-
-function canLaunch() {
-  const { base, result, units } = state;
-  if (state.mission !== 1 || !base?.captured || result || base.cargo !== null || !units.some(canAttack) ||
-      base.minerals < CARGO_COST) return false;
-  const { capacity, demand } = powerBudget(base);
-  return demand + CARGO_POWER <= capacity;
 }
 
 function storageCapacity(base, resource) {
   return BASE_STORAGE[resource] + (base.built.has("storage") ? WAREHOUSE_STORAGE[resource] : 0);
 }
 
-function isMineRunning(base, type) {
-  const { resource } = FACILITIES[type];
-  return base.mines[type]?.remaining > 0 && hasOperatingPower(base) && base[resource] < storageCapacity(base, resource);
+function mineStorage(base, mine, powered) {
+  if (!powered || !mine?.deposit?.remaining) return null;
+  const pipe = minePipeline(base, mine);
+  if (!pipe && mine.remoteMine) return null;
+  const resource = mine.deposit.resource;
+  const remote = pipe?.destinationType === "outpost";
+  const stock = remote ? base.outpostStock : base;
+  const capacity = remote ? OUTPOST_STORAGE[resource] : storageCapacity(base, resource);
+  const free = capacity - stock[resource];
+  return free > 0 ? { stock, resource, free } : null;
 }
 
 function extractDeposit(deposit, budget) {
@@ -2096,19 +2708,6 @@ function extractDeposit(deposit, budget) {
   deposit.remaining = Math.max(0, deposit.remaining - amount);
   if (amount > 0 && deposit.remaining === 0) state.fogRevision++;
   return amount;
-}
-
-function prepareLaunch() {
-  if (!canLaunch()) return;
-  const { base } = state;
-  base.minerals -= CARGO_COST;
-  base.cargo = CARGO_TIME;
-  base.liftoff = null;
-  revealArea(LAUNCH_PAD, LAUNCH_VIEW_RADIUS);
-  state.cameraTarget = { x: LAUNCH_PAD.x, y: LAUNCH_PAD.y };
-  canvas.scrollIntoView({ block: "nearest" });
-  updateCamera();
-  updateHud();
 }
 
 function completeProduction(base) {
@@ -2187,17 +2786,23 @@ function tickWorkshopExit(base, unit, dt) {
 function releaseProducedUnit(base, unit) {
   state.units.push(unit);
   base.production = null;
-  gameAudio.ready(unit.type);
+  gameAudio.ready(unit.type === "engineer" ? "infantry" : unit.type);
 }
 
 function towerMode(tower) {
   return TOWER_MODES[tower.mode] ?? TOWER_MODES.sentry;
 }
 
+function towerForUpgrade() {
+  const tower = state.selectedBuilding;
+  return tower?.type === "tower" && tower.hp > 0 ? tower : null;
+}
+
 function canUpgradeTower(mode) {
   const { base } = state;
   const spec = TOWER_MODES[mode];
-  if (!spec?.iron || state.result || !base?.tower?.hp || base.tower.mode || base.iron < spec.iron || base.minerals < spec.minerals) return false;
+  const tower = towerForUpgrade();
+  if (!base?.yard || !spec?.iron || state.result || !tower || tower.mode || base.iron < spec.iron || base.minerals < spec.minerals) return false;
   const { capacity, demand } = powerBudget(base);
   return demand + spec.power <= capacity;
 }
@@ -2208,7 +2813,7 @@ function upgradeTower(mode) {
   const { iron, minerals } = TOWER_MODES[mode];
   base.iron -= iron;
   base.minerals -= minerals;
-  base.tower.mode = mode;
+  towerForUpgrade().mode = mode;
   updateHud();
 }
 
@@ -2235,14 +2840,15 @@ function tickTower(tower, dt, powered) {
 function tickBase(dt) {
   const { base, units, guards } = state;
   updateSolar(base);
-  for (const [type, rate] of [["ironMine", 5], ["mineralMine", 3]]) {
-    if (!isMineRunning(base, type)) continue;
-    const { resource } = FACILITIES[type];
-    const limit = storageCapacity(base, resource);
-    base[resource] = Math.min(limit, base[resource] + extractDeposit(base.mines[type], Math.min(rate * dt, limit - base[resource])));
-  }
   const powered = hasOperatingPower(base);
-  tickTower(base.tower, dt, powered);
+  for (const { type, structure } of state.buildings) {
+    if (type === "tower") tickTower(structure, dt, powered);
+    const storage = mineStorage(base, structure, powered);
+    if (!storage) continue;
+    const { stock, resource, free } = storage;
+    const rate = type === "ironMine" ? 5 : 3;
+    stock[resource] += extractDeposit(structure.deposit, Math.min(rate * dt, free));
+  }
   if (base.production?.exiting) {
     tickWorkshopExit(base, base.production.exiting, dt);
   } else if (base.production !== null && powered) {
@@ -2255,6 +2861,11 @@ function tickBase(dt) {
       if (state.capture >= 1) {
         base.captured = true;
         revealArea(LAUNCH_PAD, LAUNCH_VIEW_RADIUS);
+        // The human crew evacuates on its own once the relay falls; alien power
+        // or mineral shortages never delay the launch. A small group of
+        // autonomous human combat robots stays behind to cover the departure.
+        state.evacuation = EVAC_TIME;
+        spawnLaunchDefenders();
       }
     } else {
       state.capture = Math.max(0, state.capture - dt / 2);
@@ -2264,23 +2875,23 @@ function tickBase(dt) {
     finish(false, "relayLost");
     return;
   }
-  if (state.mission === 1 && base.cargo !== null) {
-    if (powered) {
-      if (base.cargo > 0) {
-        base.cargo = Math.max(0, base.cargo - dt);
-        if (!base.cargo) {
-          // Loading finished: start the visible lift-off and keep the pad in view.
-          base.liftoff = LIFTOFF_TIME;
-          state.cameraTarget = { x: LAUNCH_PAD.x, y: LAUNCH_PAD.y };
-        }
-      } else {
-        base.liftoff ??= LIFTOFF_TIME;
-        base.liftoff = Math.max(0, base.liftoff - dt);
-        if (!base.liftoff) {
-          // Only advance to mission 02 once the freighter has visibly lifted off.
-          finish(true);
-          return;
-        }
+  if (state.mission === 1 && state.evacuation !== null) {
+    if (state.evacuation > 0) {
+      // The humans are still boarding; the timer is owned by the state and runs
+      // regardless of the alien grid or stockpile.
+      state.evacuation = Math.max(0, state.evacuation - dt);
+      if (!state.evacuation) {
+        // Boarding finished: start the visible lift-off and keep the pad in view.
+        base.liftoff = LIFTOFF_TIME;
+        state.cameraTarget = { x: LAUNCH_PAD.x, y: LAUNCH_PAD.y };
+      }
+    } else {
+      base.liftoff ??= LIFTOFF_TIME;
+      base.liftoff = Math.max(0, base.liftoff - dt);
+      if (!base.liftoff) {
+        // Only advance to mission 02 once the freighter has visibly lifted off.
+        finish(true);
+        return;
       }
     }
     if (base.liftoff !== null && base.liftoff > 0) {
@@ -2305,14 +2916,23 @@ function tickBase(dt) {
   }
   if (state.mission === 3 && state.zones) {
     let held = 0;
+    let captured = false;
     for (const zone of state.zones) {
-      const enemiesNear = state.guards.some((bot) => bot.hp > 0 && distance(bot, zone) <= zone.radius);
-      const friendNear = state.units.some((unit) => onField(unit) && distance(unit, zone) <= zone.radius);
-      if (friendNear && !enemiesNear) zone.held = Math.min(1, zone.held + dt / 3);
-      else zone.held = Math.max(0, zone.held - dt / 2);
+      if (zone.held < 1) {
+        const contested = state.guards.some((bot) => onField(bot) && distance(bot, zone) <= zone.radius);
+        const engineer = units.some((unit) => unit.type === "engineer" && onField(unit) && distance(unit, zone) <= zone.radius);
+        zone.held = engineer && !contested
+          ? Math.min(1, zone.held + dt / 3 + Number.EPSILON)
+          : 0;
+        if (zone.held >= 1) captured = true;
+      }
       if (zone.held >= 1) held++;
     }
-    if (held === state.zones.length) finish(true);
+    if (held === state.zones.length) {
+      finish(true);
+      return;
+    }
+    if (captured) updateHud();
   }
   if (state.mission === 3) updateReinforcements();
 }
@@ -2340,6 +2960,10 @@ function tick(dt) {
     tickGuard(bot, dt);
     if (state.result) return;
   }
+  if (base && !base.yard && !onField(player)) {
+    finish(false, "yardLost");
+    return;
+  }
   if (base && state.mission === 3 && !units.some(onField)) {
     finish(false);
     return;
@@ -2358,17 +2982,19 @@ function tick(dt) {
 }
 
 function baseStatus(base) {
+  if (!base.yard) return state.yardPreview && !canDeploy() ? "yardRelocationBlocked" : "yardPacked";
   if (state.aiming) return "chooseAttackTarget";
   if (state.demolition) return state.demolition.site ? "demolitionConfirm" : "demolitionSelect";
   if (state.placement) {
     const { type, hover, target } = state.placement;
     const point = hover || target;
     if (point) return placementAt(point).error || "placementReady";
+    if (type === "outpost") return "placeOutpost";
     const { resource } = FACILITIES[type];
     return resource === "iron" ? "placeIronMine" : resource ? "placeMineralMine" : "chooseBuildingSite";
   }
+  if (state.mission === 1 && state.evacuation !== null) return state.evacuation > 0 ? "defendWorking" : "cargoLiftoff";
   if (!hasOperatingPower(base)) return "gridOffline";
-  if (base.cargo !== null) return base.cargo > 0 ? "defendWorking" : "cargoLiftoff";
   if ([...base.solarFields].some((field) => field.broken)) {
     return [...base.solarFields].some((field) => field.broken && field.repairAt === null) ? "solarOffline" : "solarRepairing";
   }
@@ -2383,14 +3009,14 @@ function baseStatus(base) {
 }
 
 function unitIsIdle(unit) {
-  return !unit.target && !unit.route.length && !unit.patrol && !unit.attack && !unit.harvest && !unit.boarding &&
+  return !unit.target && !unit.route.length && !unit.patrol && !unit.attack && !unit.harvest && !unit.outpostHaul && !unit.boarding && !unit.repair &&
     state.time - unit.lastMotion > .8 && unit.shot <= 0;
 }
 
 function tickBanter() {
-  if (state.result || state.time < state.nextBanter) return;
+  if (state.result || state.time < state.nextBanter || !state.banterEnabled) return;
   state.nextBanter = state.time + 5;
-  const infantry = state.units.filter((unit) => unit.type === "infantry" && onField(unit) && unitIsIdle(unit) &&
+  const infantry = state.units.filter((unit) => isInfantry(unit) && onField(unit) && unitIsIdle(unit) &&
     terrainInView(unit.x, unit.y, 0) && !state.guards.some((guard) => guard.hp > 0 && distance(unit, guard) < 150));
   const speaker = infantry.find((unit) => infantry.some((other) => unit !== other && distance(unit, other) < 86));
   if (!speaker) return;
@@ -2400,11 +3026,12 @@ function tickBanter() {
   gameAudio.ready(key, { ambient: true });
 }
 
-function selectUnits(units, follow = false) {
+function selectUnits(units, follow = false, building = null) {
   if (state.result) return;
-  if (!units.length && !state.selected.size) return;
-  if (follow && units.length) state.cameraTarget = null;
-  state.selectionFocus = units.length ? null : cameraFocus();
+  if (!units.length && !state.selected.size && !state.selectedBuilding && !building) return;
+  if (follow && (units.length || building)) state.cameraTarget = null;
+  state.selectionFocus = units.length ? null : building || cameraFocus();
+  state.selectedBuilding = building;
   state.aiming = false;
   if (!units.length) state.patrolDraft = null;
   state.selected = new Set(units);
@@ -2420,14 +3047,15 @@ function updateChoice(id, name, detail) {
 }
 
 function updateBaseHud() {
-  const { base, result, units, yardPreview } = state;
+  const { base, result, units, yardPreview, selectedBuilding } = state;
   const buildingMode = state.placement || state.demolition || yardPreview;
+  const showBuildingActions = selectedBuilding && !result && !buildingMode && !state.aiming;
   const placement = state.placement;
   ui["cancel-placement"].hidden = !placement && !yardPreview;
   ui["confirm-placement"].hidden = !placement?.target && !yardPreview;
   ui["confirm-placement"].disabled = yardPreview ? !canDeploy() :
     !placement?.target || Boolean(placementAt(placement.target).error);
-  ui["clear-selection"].hidden = Boolean(result || buildingMode || !state.selected.size);
+  ui["clear-selection"].hidden = Boolean(result || buildingMode || (!state.selected.size && !selectedBuilding));
   const fireButton = ui["manual-fire"];
   fireButton.hidden = Boolean(result || buildingMode || ![...state.selected].some(canAttack));
   fireButton.setAttribute("aria-pressed", String(state.aiming));
@@ -2445,7 +3073,7 @@ function updateBaseHud() {
   }
   const banter = state.banter;
   const caption = ui["banter-caption"];
-  caption.hidden = Boolean(result || !banter || state.time > banter.until || !onField(banter.speaker) ||
+  caption.hidden = Boolean(result || !banter || !state.banterEnabled || state.time > banter.until || !onField(banter.speaker) ||
     !unitIsIdle(banter.speaker) || !terrainInView(banter.speaker.x, banter.speaker.y, 0));
   if (!caption.hidden) {
     const text = i18n.t(banter.key);
@@ -2454,12 +3082,23 @@ function updateBaseHud() {
   const passengers = [...state.selected].reduce((count, unit) => count + (unit.passengers?.length || 0), 0);
   ui.unload.hidden = !passengers || Boolean(result) || Boolean(buildingMode);
   ui.unload.textContent = i18n.t("unload") + " · " + i18n.number(passengers);
-  ui["deploy-yard"].hidden = Boolean(base || result);
+  ui["deploy-yard"].hidden = Boolean(base?.yard || result);
+  ui["pack-yard"].hidden = !showBuildingActions || selectedBuilding !== base?.yard;
   ui["deploy-yard"].setAttribute("aria-pressed", String(yardPreview));
   ui["base-controls"].hidden = !base || Boolean(result);
+  ui["base-resources"].hidden = ui["base-controls"].hidden;
   if (ui["base-controls"].hidden) return;
   const { capacity, demand } = powerBudget(base);
-  ui["tower-upgrades"].hidden = !base.tower?.hp || Boolean(base.tower.mode);
+  const outpost = ui["outpost-status"];
+  outpost.hidden = !showBuildingActions || selectedBuilding.type !== "outpost";
+  if (!outpost.hidden) {
+    const text = i18n.t("outpostStock") + " · " +
+      i18n.t("iron") + " " + i18n.number(Math.floor(base.outpostStock.iron)) + "/" + i18n.number(OUTPOST_STORAGE.iron) + " · " +
+      i18n.t("minerals") + " " + i18n.number(Math.floor(base.outpostStock.minerals)) + "/" + i18n.number(OUTPOST_STORAGE.minerals) + ". " + i18n.t("outpostHaulHint");
+    if (outpost.textContent !== text) outpost.textContent = text;
+  }
+  const tower = towerForUpgrade();
+  ui["tower-upgrades"].hidden = !showBuildingActions || !tower || Boolean(tower.mode);
   for (const mode of ["flak", "autogun", "rocket"]) {
     const upgrade = ui["tower-" + mode];
     const spec = TOWER_MODES[mode];
@@ -2473,7 +3112,10 @@ function updateBaseHud() {
     ui[resource + "-value"].textContent = i18n.number(Math.floor(base[resource])) + " / " + i18n.number(storageCapacity(base, resource));
   }
   const full = ["iron", "minerals"].filter((resource) => base[resource] >= storageCapacity(base, resource));
-  const exhausted = ["ironMine", "mineralMine"].filter((type) => base.mines[type]?.remaining === 0);
+  const exhausted = ["ironMine", "mineralMine"].filter((type) => {
+    const mines = state.buildings.filter((site) => site.type === type);
+    return mines.length > 0 && mines.every(({ structure }) => structure.deposit.remaining === 0);
+  });
   const warning = exhausted.length ? (exhausted.length === 2 ? "allMinesDepleted" : exhausted[0] === "ironMine" ? "ironMineDepleted" : "mineralMineDepleted") :
     full.length ? (full.length === 2 ? "allStorageFull" : full[0] === "iron" ? "ironStorageFull" : "mineralStorageFull") : null;
   const fullText = warning ? i18n.t(warning) : "";
@@ -2481,15 +3123,21 @@ function updateBaseHud() {
   if (ui["storage-status"].textContent !== fullText) ui["storage-status"].textContent = fullText;
   ui["power-value"].textContent = i18n.number(demand) + " / " + i18n.number(capacity);
   ui["power-value"].setAttribute("data-shortage", String(demand > capacity));
-  ui["relay-health-row"].hidden = base.cargo === null;
+  const notice = state.powerNotice;
+  const key = notice && state.time <= notice.until ? notice.key : base.yard && demand > capacity ? "gridOffline" : null;
+  const powerText = key ? i18n.t(key) : "";
+  const powerStatus = ui["power-status"];
+  powerStatus.hidden = !powerText;
+  if (powerStatus.textContent !== powerText) powerStatus.textContent = powerText;
+  ui["relay-health-row"].hidden = state.mission !== 1 || state.evacuation === null;
   ui["relay-health-value"].textContent = i18n.percent(Math.ceil(base.relay.hp / RELAY_HULL * 100));
   const repair = ui["repair-solar"];
-  const damaged = [...base.solarFields].filter((field) => field.broken);
-  const waitingForRepair = damaged.some((field) => field.repairAt === null);
-  repair.hidden = !damaged.length;
-  repair.disabled = !waitingForRepair;
-  repair.textContent = damaged.length && !waitingForRepair
-    ? i18n.t("solarRepairing") + " · " + i18n.number(Math.max(0, ...damaged.map((field) => Math.ceil(field.repairAt - state.time)))) + " s"
+  const brokenSolar = selectedBuilding?.type === "solar" && selectedBuilding.broken;
+  const repairAt = brokenSolar ? selectedBuilding.repairAt : null;
+  repair.hidden = !showBuildingActions || !brokenSolar;
+  repair.disabled = repairAt !== null;
+  repair.textContent = repairAt !== null
+    ? i18n.t("solarRepairing") + " · " + i18n.number(Math.max(0, Math.ceil(repairAt - state.time))) + " s"
     : i18n.t("repairSolar");
   ui["demolish-buildings"].hidden = !base.built.size && !base.solarFields.size;
   ui["demolish-buildings"].setAttribute("aria-pressed", String(Boolean(state.demolition)));
@@ -2498,16 +3146,19 @@ function updateBaseHud() {
   ui["confirm-demolition"].hidden = !demolition;
   if (demolition) {
     ui["confirm-demolition"].textContent = i18n.t("confirmDemolition") + " · " + i18n.t(demolition) +
-      " · +" + i18n.number(demolitionRefund(demolition)) + " " + i18n.t("iron");
+      " · +" + i18n.number(demolitionRefund(state.demolition.site)) + " " + i18n.t("iron");
   }
   for (const [type, facility] of Object.entries(FACILITIES)) {
     const id = "build-" + type;
     const button = ui[id];
-    button.hidden = base.built.has(type);
+    button.hidden = (!repeatableFacility(type) && base.built.has(type)) ||
+      (type === "outpost" && ((!showBuildingActions || selectedBuilding !== base.yard || !base.built.has("workshop")) &&
+        state.placement?.type !== "outpost"));
     const placing = state.placement?.type === type;
     button.disabled = !placing && !canBuild(type);
     button.setAttribute("aria-pressed", String(placing));
-    let detail = i18n.number(facility.cost) + " " + i18n.t("iron") + " · " +
+    let detail = i18n.number(facility.cost) + " " + i18n.t("iron");
+    if (facility.power) detail += " · " +
       (facility.power > 0 ? "+" : "−") + i18n.number(Math.abs(facility.power)) + " " + i18n.t("powerUnit");
     if (placing) detail = i18n.t("cancelPlacement");
     else if (facility.power < 0 && demand - facility.power > capacity) detail = i18n.t("needsMorePower");
@@ -2531,20 +3182,18 @@ function updateBaseHud() {
   }
   ui["unit-hint"].hidden = !units.some((unit) => unit.hp && unit.type === "transport");
   ui["harvest-hint"].hidden = !units.some((unit) => unit.hp && unit.type === "harvester");
-  ui["launch-cargo"].hidden = !base.captured || base.cargo !== null || state.mission >= 2;
-  ui["launch-cargo"].disabled = !canLaunch();
-  ui["launch-cargo"].textContent = i18n.t("launchCargo") + " · " +
-    (demand + CARGO_POWER > capacity ? i18n.t("needsMorePower") : i18n.number(CARGO_COST) + " " + i18n.t("minerals"));
 }
 
 function updateHud() {
-  const { selected, guards, capture, result, base } = state;
+  const { selected, selectedBuilding, guards, capture, result, base } = state;
   function meter(id, value) {
     const percent = Math.ceil(value);
     ui[id].value = percent;
     ui[id + "-value"].textContent = i18n.percent(percent);
   }
-  let hull = 0, maxHull = 0, shield = 0, maxShield = 0;
+  let hull = selectedBuilding?.hp ?? 0;
+  let maxHull = selectedBuilding ? STRUCTURE_HULL[selectedBuilding.type] : 0;
+  let shield = 0, maxShield = 0;
   for (const unit of selected) {
     hull += unit.hp;
     maxHull += UNIT_TYPES[unit.type].hp;
@@ -2553,11 +3202,11 @@ function updateHud() {
   }
   meter("health", maxHull ? hull / maxHull * 100 : 0);
   meter("shield", maxShield ? shield / maxShield * 100 : 0);
-  const launching = state.mission === 1 && base && base.cargo !== null;
-  const lifting = launching && base.cargo <= 0;
+  const launching = state.mission === 1 && state.evacuation !== null;
+  const lifting = launching && state.evacuation <= 0;
   const zoneProgress = state.zones ? state.zones.reduce((sum, zone) => sum + zone.held, 0) / state.zones.length : capture;
   const progress = lifting ? 1 - (base.liftoff ?? LIFTOFF_TIME) / LIFTOFF_TIME :
-    launching ? 1 - base.cargo / CARGO_TIME : zoneProgress;
+    launching ? 1 - state.evacuation / EVAC_TIME : zoneProgress;
   meter("capture", progress * 100);
   const captureLabel = i18n.t(lifting ? "cargoLiftoff" : launching ? "cargoProgress" : "capture");
   const captureTitle = ui["capture-label"];
@@ -2569,8 +3218,8 @@ function updateHud() {
   ui.hostiles.textContent = i18n.number(left);
   const assault = base && base.built.has("workshop") && (base.captured || state.units.some(canAttack));
   const survey = base && state.units.some((unit) => unit.scout && onField(unit)) && missingSurvey();
-  let title = i18n.t(lifting ? "launchLiftoff" : launching ? "defendCargo" : base?.captured ? "launchCargo" : assault ? "captureCamp" : survey ? "surveyObjective" : base ? "buildBase" : "deployYard");
-  let detail = i18n.t(lifting ? "launchLiftoffBrief" : launching ? "defendBrief" : base?.captured ? "loadCargo" : assault ? "briefing" : survey ? "scoutFromYard" : base ? "yardBrief" : "deployBrief");
+  let title = i18n.t(lifting ? "launchLiftoff" : launching ? "defendCargo" : assault ? "captureCamp" : survey ? "surveyObjective" : base ? "buildBase" : "deployYard");
+  let detail = i18n.t(lifting ? "launchLiftoffBrief" : launching ? "defendBrief" : assault ? "briefing" : survey ? "scoutFromYard" : base ? "yardBrief" : "deployBrief");
   let status = base ? baseStatus(base) : canDeploy() ? "yardReady" : "yardBlocked";
   if (state.mission === 2) {
     const held = state.zones.filter((zone) => zone.held >= 1).length;
@@ -2585,6 +3234,7 @@ function updateHud() {
     else if (repelled === STATION_WAVES.length) status = "zoneStatus";
     else if (wait !== null) status = "stationIncoming";
     else status = state.units.some(canAttack) ? "stationAdvance" : "produceSupport";
+    if (state.sabotageCue && state.time < state.sabotageCue.until) status = "railSabotage";
   } else if (state.mission === 3) {
     const held = state.zones.filter((zone) => zone.held >= 1).length;
     title = i18n.t("briefing03");
@@ -2595,6 +3245,7 @@ function updateHud() {
   if (ui["objective-title"].textContent !== title) ui["objective-title"].textContent = title;
   if (ui["objective-detail"].textContent !== detail) ui["objective-detail"].textContent = detail;
   if (result === "won") status = state.mission === 3 ? "missionWon03" : state.mission === 2 ? "missionWon" : "cargoWon";
+  if (base && !base.yard && !result) status = baseStatus(base);
   if (result === "lost") status = ["relayLost", "yardLost"].includes(state.loss) ? state.loss : "down";
   const message = i18n.t(status);
   if (ui.status.textContent !== message) ui.status.textContent = message;
@@ -2781,14 +3432,18 @@ function terrain(texture) {
   return tile;
 }
 
+let terrainTexture = null;
 let floorArt = terrain();
-loadArt("minenboden.webp", (texture) => { floorArt = terrain(texture); });
+loadArt("minenboden.webp", (texture) => { terrainTexture = texture; floorArt = terrain(texture); });
 const boulderArt = loadArt("basalt.webp");
 const playerArt = loadArt("kampfmech.webp");
+const builderArt = loadArt("baumech.webp");
 const guardArt = loadArt("wachbot.webp");
 const transportArt = loadArt("truppentransporter.webp");
 const harvesterArt = loadArt("erntegeraet.webp");
 const infantryArt = loadArt("infantry.webp");
+const engineerArt = loadArt("engineer.webp");
+const scoutArt = loadArt("scout.webp");
 const infantryWreckArt = loadArt("infantry-wreck.webp");
 const abandonedCampArt = loadArt("prospektionslager.webp");
 const radioStationArt = loadArt("alte-funkstation.webp");
@@ -2812,7 +3467,15 @@ const buildingArt = {
   mineralMine: { image: loadArt("mineralienmine.webp"), width: 78, signal: [.5, .77] },
   workshop: { image: loadArt("werkstatt.webp"), width: 108, signal: [.52, .48] },
   storage: { image: loadArt("rohstofflager.webp"), width: 104, signal: [.64, .62] },
+  outpost: { image: loadArt("foerderstuetzpunkt.webp"), width: 88, signal: [.5, .55] },
+  tower: { image: loadArt("wachturm-basis.webp"), width: 66 },
   relay: { image: loadArt("relais.webp"), width: 92, signal: [.73, .67] },
+};
+const towerHeads = {
+  sentry: { image: loadArt("wachturm-standard.webp"), width: 31, pivot: [.351, .528] },
+  flak: { image: loadArt("wachturm-flak.webp"), width: 37, pivot: [.299, .551] },
+  autogun: { image: loadArt("wachturm-automatik.webp"), width: 30, pivot: [.381, .514] },
+  rocket: { image: loadArt("wachturm-raketen.webp"), width: 29, pivot: [.399, .593] },
 };
 const effectArt = Object.fromEntries(Object.entries({
   shadow: [[0, "#120e0cba"], [.63, "#120e0c70"], [1, "#120e0c00"]],
@@ -2898,7 +3561,7 @@ function drawExhaust(x, y, kind, phase, strength) {
   }
 }
 
-function animateBuilding(type, left, top, width, height, color) {
+function animateBuilding(type, position, left, top, width, height, color) {
   const { signal: [sx, sy] } = buildingArt[type];
   const clock = state.time;
   const flash = (clock * (type === "relay" ? .85 : 1.15) + sx) % 1 < .17;
@@ -2907,7 +3570,7 @@ function animateBuilding(type, left, top, width, height, color) {
   if (flash) disk(lampX, lampY, 5, color + "36");
   disk(lampX, lampY, flash ? 2.4 : 1.4, flash ? color : color + "88");
 
-  if (type === "ironMine" && isMineRunning(state.base, type)) {
+  if (type === "ironMine" && mineStorage(state.base, position, hasOperatingPower(state.base))) {
     const belt = (clock * 1.4) % 1;
     for (let i = 0; i < 4; i++) {
       const progress = (belt + i * .25) % 1;
@@ -2919,7 +3582,7 @@ function animateBuilding(type, left, top, width, height, color) {
     }
     drawExhaust(left + width * .18, top + height * .83, "dust", clock * .59, .54);
     drawExhaust(left + width * .79, top + height * .25, "smoke", clock * .41, .32);
-  } else if (type === "mineralMine" && isMineRunning(state.base, type)) {
+  } else if (type === "mineralMine" && mineStorage(state.base, position, hasOperatingPower(state.base))) {
     drawExhaust(left + width * .72, top + height * .16, "smoke", clock * .46, .42);
   } else if (type === "workshop" && state.base.production !== null && hasOperatingPower(state.base)) {
     drawExhaust(left + width * .82, top + height * .25, "smoke", clock * .53, .42);
@@ -2932,11 +3595,14 @@ function animateBuilding(type, left, top, width, height, color) {
       rect(bayX + width * .17, bayY - 5 + i * 4, 17, 3, "#242b24");
       rect(bayX + width * .17, bayY - 5 + i * 4, 17 * level, 3, tint);
     }
-    if (isMineRunning(state.base, "ironMine") || isMineRunning(state.base, "mineralMine")) {
+    const powered = hasOperatingPower(state.base);
+    const running = new Set(state.buildings.filter(({ structure }) =>
+      mineStorage(state.base, structure, powered)?.stock === state.base).map(({ type }) => type));
+    if (running.size) {
       const progress = (clock * .33) % 1;
       const y = bayY + (1 - progress) * height * .16;
-      const cargo = isMineRunning(state.base, "ironMine") &&
-        (!isMineRunning(state.base, "mineralMine") || Math.floor(clock * .33) % 2 === 0)
+      const cargo = running.has("ironMine") &&
+        (!running.has("mineralMine") || Math.floor(clock * .33) % 2 === 0)
         ? FACILITIES.ironMine.color : FACILITIES.mineralMine.color;
       rect(bayX - 7, y, 14, 6, "#252b25");
       rect(bayX - 5, y - 3, 10, 6, "#686b5a");
@@ -2976,7 +3642,13 @@ function drawDebris(airborne) {
     ctx.rotate(piece.angle);
     const tumble = airborne ? .52 + .48 * Math.abs(Math.cos(piece.angle * 1.6)) : .82;
     ctx.scale(size, size * tumble);
-    if (piece.panel) {
+    if (piece.limb) {
+      const boot = piece.limb === "leg" ? .42 : .24;
+      plate([[-1.2, -.24], [-.72, -.45], [.27, -.29], [.75, -.25], [1.12, boot],
+        [.61, .47], [-.32, .27], [-1.12, .22]], "#80796a", "#292925", .17);
+      path([[-.9, -.17], [-.48, -.28], [.05, -.13]], "#b6a78e", .13);
+      rect(.48, -.12, .43, .29, "#343a36");
+    } else if (piece.panel) {
       plate([[-1, -.28], [-.57, -.57], [.54, -.48], [1, -.09], [.53, .42], [-.61, .49]], piece.armor, "#252422", .17);
       path([[-.83, -.24], [-.54, -.44], [.47, -.35]], "#d3b99a", .13);
       rect(.16, -.26, .22, .18, "#262828");
@@ -3074,31 +3746,29 @@ function label(message, x, y, color) {
   ctx.fillText(message, x, y + 1);
 }
 
-function drawTower(tower) {
-  const { x, y, angle: heading = -.65, recoil = 0, mode } = tower;
-  if (!terrainInView(x, y, 80)) return;
-  const color = towerMode(tower).color;
+function drawTowerHead(tower, wreck = false) {
+  const { image, width, pivot } = towerHeads[tower.mode] ?? towerHeads.sentry;
+  if (!image.naturalWidth) return;
+  const height = width * image.naturalHeight / image.naturalWidth;
   ctx.save();
-  ctx.translate(x, y);
-  glow("shadow", 4, 10, 32, .9, .7);
-  plate([[-25, -12], [-16, -23], [16, -23], [25, -12], [25, 16], [15, 23], [-15, 23], [-25, 16]],
-    "#5d5244", "#262522", 2);
-  plate([[-19, 13], [-13, -17], [13, -17], [19, 13], [11, 18], [-11, 18]], "#887963", "#39322c", 2);
-  path([[-15, 12], [-10, -14], [10, -14], [15, 12]], "#b2a384", 2);
-  rect(-7, 9, 14, 11, "#272a26");
-  rect(-5, 12, 10, 2, color);
-  ctx.translate(0, -9);
-  ctx.rotate(heading);
-  disk(0, 0, 12, "#343a34");
-  ring(0, 0, 11, "#b1a088", 1.8);
-  const tube = mode === "rocket" ? 6 : mode === "flak" ? 3.5 : 2.5;
-  const barrels = mode === "rocket" || mode === "autogun" ? [-4, 4] : [0];
-  for (const side of barrels) {
-    const tip = (mode === "flak" ? 22 : 18) - recoil * 12;
-    path([[2, side], [tip, side]], "#232621", tube + 3);
-    path([[5, side - 1], [tip, side - 1]], "#a5967b", tube);
-  }
-  disk(-3, 0, 2.3, color);
+  ctx.rotate(tower.angle ?? -.65);
+  ctx.translate(-(tower.recoil ?? 0) * 12, 0);
+  ctx.drawImage(wreck ? charredHull(image) : image, -width * pivot[0], -height * pivot[1], width, height);
+  ctx.restore();
+}
+
+function drawTower(tower) {
+  const { x, y } = tower;
+  if (!terrainInView(x, y, 80)) return;
+  const { image, width } = buildingArt.tower;
+  if (!image.naturalWidth) return;
+  const height = width * image.naturalHeight / image.naturalWidth;
+  glow("shadow", x + 5, y + 9, 32, .9, .7);
+  const top = y + 23 - height;
+  ctx.drawImage(image, x - width / 2, top, width, height);
+  ctx.save();
+  ctx.translate(x, top + height * .176);
+  drawTowerHead(tower);
   ctx.restore();
 }
 
@@ -3122,7 +3792,7 @@ function drawBuilding(type, position, color) {
   const top = y - height * .62;
   if (type === "solar" && solarArt && !broken) drawSolarBuilding(left, top, width, height);
   else ctx.drawImage(image, left, top, width, height);
-  animateBuilding(type, left, top, width, height, color);
+  animateBuilding(type, position, left, top, width, height, color);
 }
 
 function drawRelay() {
@@ -3135,8 +3805,8 @@ function drawRelay() {
   ring(x, y, radius, color, 1.5);
   ctx.setLineDash([]);
   if (!captured && state.capture > 0) ring(x, y, radius + 4, "#aaf2c9", 3, state.capture);
-  if (state.base && state.base.cargo !== null) {
-    ring(x, y, radius + 4, "#aaf2c9", 3, 1 - state.base.cargo / CARGO_TIME);
+  if (state.mission === 1 && state.evacuation !== null && state.evacuation > 0) {
+    ring(x, y, radius + 4, "#aaf2c9", 3, 1 - state.evacuation / EVAC_TIME);
   }
   drawBuilding("relay", RELAY, color);
   label(i18n.t("relay") + (captured ? " · +" + i18n.number(RELAY_POWER) : ""), x, y - radius - 7, color);
@@ -3150,7 +3820,7 @@ function pipePoint(pipe, offset) {
   return { x: x + dx * along, y: y + dy * along, dx, dy };
 }
 
-function drawPipeline(pipe) {
+function drawPipeline(pipe, base, powered) {
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -3169,8 +3839,11 @@ function drawPipeline(pipe) {
     path(joint, pipe.colors[i % pipe.colors.length], 2);
   }
   const movingColors = pipe.sourceType === "yard"
-    ? ["ironMine", "mineralMine"].filter((type) => isMineRunning(state.base, type)).map((type) => FACILITIES[type].color)
-    : isMineRunning(state.base, pipe.sourceType) ? pipe.colors : [];
+    ? [...new Set(state.buildings.filter(({ structure }) => minePipeline(base, structure)?.destinationType === "yard" &&
+        mineStorage(base, structure, powered)).map(({ type }) => FACILITIES[type].color))]
+    : state.buildings.some(({ type, structure }) => type === pipe.sourceType &&
+      structure.x === pipe.sourceX && structure.y === pipe.sourceY && mineStorage(base, structure, powered))
+      ? pipe.colors : [];
   const spacing = 42;
   const travel = state.time * 29;
   for (let offset = 8 + travel % spacing, i = 0; movingColors.length && offset < pipe.length - 8; offset += spacing, i++) {
@@ -3186,16 +3859,19 @@ function drawPipeline(pipe) {
   ctx.restore();
 }
 
-function drawPowerCable(base, field) {
+// Orthogonal start/middle/end geometry for the yard-to-solar power cable.
+// orientation === null keeps the existing "longest gap" choice; otherwise the
+// requested orientation is forced so callers can try the alternate route.
+function solarCableGeometry(base, field, orientation = null) {
   const [yardWidth, yardHeight] = BUILDING_FOOTPRINTS.yard;
   const [solarWidth, solarHeight] = BUILDING_FOOTPRINTS.solar;
   const dx = field.x - base.x;
   const dy = field.y - base.y;
   const horizontalGap = Math.abs(dx) - (yardWidth + solarWidth) / 2;
   const verticalGap = Math.abs(dy) - (yardHeight + solarHeight) / 2;
-  const horizontal = horizontalGap >= verticalGap;
+  const horizontal = orientation === null ? horizontalGap >= verticalGap : orientation;
   const gap = horizontal ? horizontalGap : verticalGap;
-  if (gap <= 0) return;
+  if (gap <= 0) return null;
 
   const direction = Math.sign(horizontal ? dx : dy);
   const offset = clamp((horizontal ? dy : dx) * .14, -18, 18);
@@ -3209,6 +3885,42 @@ function drawPowerCable(base, field) {
   const middleY = (start.y + end.y) / 2;
   const crossGap = Math.abs(horizontal ? end.y - start.y : end.x - start.x);
   const radius = Math.min(13, gap * .25, crossGap * .5);
+  return { horizontal, direction, start, end, middleX, middleY, radius, gap };
+}
+
+function solarCablePoints(geometry) {
+  const { horizontal, start, end, middleX, middleY } = geometry;
+  return horizontal
+    ? [start, { x: middleX, y: start.y }, { x: middleX, y: end.y }, end]
+    : [start, { x: start.x, y: middleY }, { x: end.x, y: middleY }, end];
+}
+
+// Returns a rail-safe cable geometry, trying the alternate orientation, or null
+// when the railway cannot be avoided (legacy fields then simply skip drawing).
+function solarCableRoute(base, field) {
+  if (railSide(base) !== railSide(field)) return null;
+  const primary = solarCableGeometry(base, field);
+  if (!primary) return null;
+  const candidates = [primary];
+  const alternate = solarCableGeometry(base, field, !primary.horizontal);
+  if (alternate) candidates.push(alternate);
+  for (const geometry of candidates) {
+    const points = solarCablePoints(geometry);
+    if (polylineCrossesRail(points)) continue;
+    // A rounded corner can deviate from the straight segments by up to 30% of its radius.
+    if (polylineCrossesRail(points, RAIL_CLEARANCE + geometry.radius * .3)) geometry.radius = 0;
+    return geometry;
+  }
+  return null;
+}
+
+const solarCableRoutes = new WeakMap();
+
+function drawPowerCable(base, field) {
+  if (!solarCableRoutes.has(field)) solarCableRoutes.set(field, solarCableRoute(base, field));
+  const geometry = solarCableRoutes.get(field);
+  if (!geometry) return;
+  const { horizontal, direction, start, end, middleX, middleY, radius, gap } = geometry;
 
   const trace = () => {
     ctx.beginPath();
@@ -3260,16 +3972,16 @@ function drawPowerCable(base, field) {
 }
 
 function drawFacilities(base) {
-  for (const pipe of base.pipelines) drawPipeline(pipe);
-  if (base.yard.hp) drawBuilding("yard", base, "#aaf2c9");
+  const powered = hasOperatingPower(base);
+  if (base.yard) for (const pipe of base.pipelines) drawPipeline(pipe, base, powered);
+  if (base.yard?.hp) drawBuilding("yard", base, "#aaf2c9");
   for (const field of base.solarFields) {
     const color = field.broken ? "#f87762" : FACILITIES.solar.color;
     drawBuilding("solar", field, color);
     label(i18n.t("solar"), field.x, field.y - 58, color);
   }
-  for (const type of base.built) {
-    const position = type === "tower" ? base.tower : facilityPosition(base, type);
-    if (!position) continue;
+  for (const { type, structure: position } of state.buildings) {
+    if (type === "solar" || !FACILITIES[type]) continue;
     const { x, y } = position;
     const { color } = FACILITIES[type];
     if (type === "workshop" && base.production !== null) {
@@ -3278,12 +3990,18 @@ function drawFacilities(base) {
     }
     drawBuilding(type, position, color);
     if (FACILITIES[type].resource) {
-      const reserve = base.mines[type].remaining;
+      const reserve = position.deposit.remaining;
       const text = reserve > 0 ? i18n.t(type) + " · " + i18n.number(Math.ceil(reserve)) : i18n.t("depositEmpty");
       label(text, x, y + (y < base.y ? -49 : 51), reserve > 0 ? color : "#beb2a5");
     } else {
-      label(i18n.t(type === "tower" ? towerMode(position).label : type), x, y - (type === "tower" ? 42 : 58), color);
+      label(i18n.t(type === "tower" ? towerMode(position).label : type), x, y - 58, color);
     }
+  }
+  if (state.selectedBuilding && !state.placement && !state.demolition) {
+    const { x, y, w, h } = state.selectedBuilding.footprint;
+    ctx.strokeStyle = "#aaf2c9";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x - 5, y - 5, w + 10, h + 10);
   }
   if (state.demolition) {
     ctx.setLineDash([6, 4]);
@@ -3296,7 +4014,7 @@ function drawFacilities(base) {
     }
     ctx.setLineDash([]);
   }
-  if (base.yard.hp) label(i18n.t("yard"), base.x - 19, base.y + 43, "#aaf2c9");
+  if (base.yard?.hp) label(i18n.t("yard"), base.x - 19, base.y + 43, "#aaf2c9");
 }
 
 function drawPlacement(type, position, valid) {
@@ -3340,6 +4058,8 @@ function drawDeposits() {
   if (placement) {
     ctx.setLineDash([11, 12]);
     ring(state.base.x, state.base.y, PIPELINE_LIMIT, "#b1d5bc72", 2);
+    const outpost = miningOutpost();
+    if (outpost) ring(outpost.x, outpost.y, PIPELINE_LIMIT, "#80cbbd90", 2);
     ctx.setLineDash([]);
   }
   for (const field of state.deposits) {
@@ -3372,8 +4092,7 @@ function drawDeposits() {
       ring(field.x, field.y, RESOURCE_RADIUS + 4, canPlaceMine(state.placement.type, field) ? color : "#ff8b76", 2.5);
       ctx.setLineDash([]);
     }
-    const mine = iron ? state.base?.mines.ironMine : state.base?.mines.mineralMine;
-    if (field !== mine) {
+    if (!state.buildings.some(({ structure }) => structure.deposit === field)) {
       const text = field.remaining > 0
         ? i18n.t(iron ? "ironDeposit" : "mineralDeposit") + " · " + i18n.number(Math.ceil(field.remaining))
         : i18n.t("depositEmpty");
@@ -3400,6 +4119,12 @@ function drawDestroyedBuildings() {
       ctx.translate(x, y);
       ctx.rotate(-.07);
       ctx.drawImage(charredHull(art), -footprint.w * .61, -footprint.h * .37, footprint.w * 1.22, footprint.h * .75);
+      ctx.restore();
+    }
+    if (type === "tower") {
+      ctx.save();
+      ctx.translate(x + 13, y - 7);
+      drawTowerHead(structure, true);
       ctx.restore();
     }
     for (let i = 0; i < 10; i++) {
@@ -3524,15 +4249,23 @@ function drawWindblownDebris() {
 
 function drawInfantry(unit) {
   if (!onField(unit)) return;
+  const engineer = unit.type === "engineer";
+  const scout = unit.scout;
+  const art = engineer ? engineerArt : scout ? scoutArt : infantryArt;
   const pace = clamp(1 - (state.time - unit.lastMotion) * 9, 0, 1);
   const phase = unit.step * (Math.PI * 2 * STEP_LENGTH / 76);
+  const missing = unit.injury?.legs ?? [];
+  const missingArm = unit.injury?.arm ?? 0;
+  const crawling = missing.length === 2;
+  const hopping = missing.length === 1;
   glow("shadow", unit.x + 3, unit.y + 6, 18, .8, .65);
   ctx.save();
   ctx.translate(unit.x, unit.y);
   ctx.rotate(unit.visualAngle - Math.PI / 2);
   ctx.lineCap = "round";
   for (const side of [-1, 1]) {
-    const cycle = phase + (side === 1 ? Math.PI : 0);
+    if (missing.includes(side)) continue;
+    const cycle = phase * (hopping ? 1.8 : 1) + (side === 1 ? Math.PI : 0);
     const reach = Math.cos(cycle) * pace;
     const lift = Math.max(0, Math.sin(cycle)) * pace;
     const knee = { x: side * 4.9, y: 6 + 4 * reach - 3 * lift };
@@ -3545,21 +4278,56 @@ function drawInfantry(unit) {
     path([[boot.x, boot.y - 1.5], [boot.x, boot.y + 3]], "#272d2a", 5);
     rect(boot.x - 1.2, boot.y + .5, 2.4, 1.5, "#a29b84");
   }
+  if (crawling) {
+    for (const side of [-1, 1]) {
+      if (side === missingArm) continue;
+      const stroke = Math.sin(phase * 2.4 + (side === 1 ? Math.PI : 0)) * pace;
+      const arm = [[side * 7, -13], [side * 11, -9 - 5 * stroke], [side * 9, -18 - 8 * stroke]];
+      path(arm, "#282926", 6);
+      path(arm, "#968b77", 3);
+      disk(side * 9, -18 - 8 * stroke, 2.6, "#464841");
+    }
+  }
   const weightShift = Math.cos(phase) * pace;
-  const bodyRise = (.5 - Math.cos(phase * 2) * .5) * 1.8 * pace;
+  const bodyRise = crawling ? 0 : (.5 - Math.cos(phase * (hopping ? 3.6 : 2)) * .5) * (hopping ? 5.8 : 1.8) * pace;
   ctx.save();
-  ctx.translate(weightShift * 1.65, -bodyRise - unit.recoil * 5);
-  ctx.rotate(-weightShift * .095);
-  ctx.scale(1 - Math.abs(weightShift) * .035, 1 + bodyRise * .017);
-  if (infantryArt.naturalWidth) {
+  ctx.translate(weightShift * 1.65 - (hopping ? missing[0] * 2.2 : 0),
+    (crawling ? 3 + Math.sin(phase * 2.4) * pace * 2 : 0) - bodyRise - unit.recoil * 5);
+  ctx.rotate(-weightShift * .095 + (hopping ? missing[0] * .14 : 0));
+  ctx.scale((crawling ? .88 : 1) - Math.abs(weightShift) * .035, crawling ? 1.2 : 1 + bodyRise * .017);
+  if (art.naturalWidth) {
     const width = 25;
-    const height = width * infantryArt.naturalHeight / infantryArt.naturalWidth;
-    ctx.drawImage(infantryArt, -width / 2, 3 - height, width, height);
+    const height = width * art.naturalHeight / art.naturalWidth;
+    ctx.save();
+    if (missingArm) {
+      const outer = -missingArm * 16;
+      const shoulder = missingArm * 6;
+      const hip = missingArm * 7.5;
+      ctx.beginPath();
+      ctx.moveTo(outer, -height);
+      ctx.lineTo(missingArm * 16, -height);
+      ctx.lineTo(missingArm * 16, 3 - height * .78);
+      ctx.lineTo(shoulder, 3 - height * .73);
+      ctx.lineTo(hip, 3 - height * .18);
+      ctx.lineTo(missingArm * 16, 0);
+      ctx.lineTo(missingArm * 16, 5);
+      ctx.lineTo(outer, 5);
+      ctx.closePath();
+      ctx.clip();
+    }
+    ctx.drawImage(art, -width / 2, 3 - height, width, height);
+    ctx.restore();
   } else {
-    plate([[-10, -5], [-8, -13], [8, -13], [10, -5], [5, 2], [-5, 2]], "#748378", "#222923", 2);
-    disk(0, -15, 5.5, "#bcb39e");
+    plate([[-10, -5], [-8, -13], [8, -13], [10, -5], [5, 2], [-5, 2]], scout ? "#777854" : "#748378", "#222923", 2);
+    disk(0, -15, 5.5, engineer ? "#f8c537" : scout ? "#82734d" : "#bcb39e");
     path([[-4, -13], [4, -13]], "#23434a", 2);
-    path([[-8, -4], [8, -4]], "#343e38", 4);
+    if (engineer) {
+      rect(-6, -8, 2, 9, "#d7a82b");
+      rect(4, -8, 2, 9, "#d7a82b");
+    } else if (scout) {
+      rect(-6, -8, 5, 3, "#a69873");
+      rect(2, -4, 4, 4, "#624638");
+    } else path([[-8, -4], [8, -4]], "#343e38", 4);
   }
   if (unit.flash > 0) ring(0, -6, 13, "#ff9a7770", 1.3);
   ctx.restore();
@@ -3571,7 +4339,7 @@ function drawWorkshopExit(base) {
   if (!unit) return;
   const workshop = facilityPosition(base, "workshop");
   const paint = () => {
-    if (unit.type === "infantry") drawInfantry(unit);
+    if (isInfantry(unit)) drawInfantry(unit);
     else if (unit.type === "transport") drawTransport(unit);
     else if (unit.type === "harvester") drawHarvester(unit);
     else drawUnit(unit, true);
@@ -3620,7 +4388,7 @@ function drawInfantryWreck(unit) {
       [oilX + 10 * spread, oilY - 2 * spread]], "#51626495", 1.2);
     disk(oilX + 17 * spread, oilY + 4 * spread, 1.6 * spread, "#151919d8");
   }
-  if (infantryWreckArt.naturalWidth) {
+  if (unit.type !== "engineer" && !unit.scout && infantryWreckArt.naturalWidth) {
     const height = 37;
     const width = height * infantryWreckArt.naturalWidth / infantryWreckArt.naturalHeight;
     ctx.drawImage(infantryWreckArt, -width / 2, -height / 2, width, height);
@@ -3628,7 +4396,7 @@ function drawInfantryWreck(unit) {
     path([[-5, 5], [-7, 12], [-9, 16]], "#656f64", 5);
     path([[4, 6], [1, 13], [6, 16]], "#a19f90", 4);
     plate([[-7, -7], [5, -9], [8, -3], [5, 6], [-6, 6]], "#748378", "#222923", 2);
-    disk(-1, -12, 4.5, "#a19f90");
+    disk(-1, -12, 4.5, unit.type === "engineer" ? "#b88b23" : unit.scout ? "#777854" : "#a19f90");
   }
   ctx.restore();
 }
@@ -3716,7 +4484,7 @@ function drawWalkerWreck(unit, friendly) {
     rect(foot - 3, side * reach - 3, 9, 6, "#33312b");
     path([[foot - 1, side * reach - 2], [foot + 4, side * reach - 2]], "#7c6c5a");
   }
-  const sprite = friendly ? playerArt : guardArt;
+  const sprite = unit.builder && builderArt.naturalWidth ? builderArt : friendly ? playerArt : guardArt;
   const width = friendly ? 43 : 35;
   if (sprite.naturalWidth) {
     const height = width * sprite.naturalHeight / sprite.naturalWidth;
@@ -3840,13 +4608,13 @@ function drawUnit(unit, friendly) {
   }
   ctx.rotate(unit.angle - feetHeading);
   ctx.translate(-stomp * 1.2, Math.sin(unit.step * Math.PI) * moving * 1.6);
-  const sprite = friendly ? playerArt : guardArt;
+  const sprite = unit.builder && builderArt.naturalWidth ? builderArt : friendly ? playerArt : guardArt;
   if (sprite.naturalWidth) {
     const width = friendly ? 42 : 34;
     const height = width * sprite.naturalHeight / sprite.naturalWidth;
     const recoil = unit.recoil * 11;
     ctx.drawImage(sprite, (friendly ? -18 : -14) - recoil, -height / 2, width, height);
-    if (friendly) {
+    if (friendly && !unit.builder) {
       const visor = 14 - recoil;
       glow("glow", visor, 0, 7, .23);
       path([[visor - 3, -2.6], [visor + 1, 0], [visor - 3, 2.6]], "#ff5a47", 1.15);
@@ -3891,11 +4659,11 @@ function drawUnit(unit, friendly) {
 function drawUnitEnergy(unit, friendly) {
   if (!onField(unit)) return;
   const spec = friendly ? UNIT_TYPES[unit.type] : null;
-  const width = unit.type === "infantry" ? 15 : friendly ? 36 : 28;
+  const width = isInfantry(unit) ? 15 : friendly ? 36 : 28;
   const left = unit.x - width / 2;
-  const top = unit.y - (unit.type === "infantry" ? 15 : unit.type === "transport" ? 28 : friendly ? 43 : 32);
+  const top = unit.y - (isInfantry(unit) ? 15 : unit.type === "transport" ? 28 : friendly ? 43 : 32);
   const hull = unit.hp / (spec?.hp || (unit.raid ? RAID_HULL : GUARD_HULL));
-  const barHeight = unit.type === "infantry" ? 2 : 5;
+  const barHeight = isInfantry(unit) ? 2 : 5;
   rect(left - 1, top - 1, width + 2, spec?.shield ? 11 : barHeight + 2, "#111616");
   rect(left, top, width, barHeight, "#4c4540");
   rect(left, top, width * hull, barHeight, friendly ? "#aaf2c9" : "#ffae75");
@@ -3929,8 +4697,7 @@ function cameraFocus() {
 function updateCamera() {
   if (selectionGesture) return;
   const { width, height } = camera;
-  const fit = Math.min(width / WORLD.w, height / WORLD.h);
-  camera.scale = Math.max(fit, Math.min(.72, height / 540));
+  camera.scale = Math.max(width / WORLD.w, Math.min(.72, height / 540));
   if (!camera.scale) return;
   const viewW = width / camera.scale;
   const viewH = height / camera.scale;
@@ -4036,14 +4803,14 @@ function drawMinimap() {
     mapCtx.lineWidth = 2;
     mapCtx.strokeRect(relayX - 3.5, relayY - 3.5, 7, 7);
   }
-  if (base) {
+  if (base?.yard) {
     mapCtx.fillStyle = "#aaf2c9";
     mapCtx.fillRect(base.x * scaleX - 2, base.y * scaleY - 2, 4, 4);
   }
   for (const mech of units) {
     if (!onField(mech)) continue;
     mapCtx.beginPath();
-    mapCtx.arc(mech.x * scaleX, mech.y * scaleY, mech.type === "infantry" ? 2 : selected.has(mech) ? 4.5 : 3.5, 0, Math.PI * 2);
+    mapCtx.arc(mech.x * scaleX, mech.y * scaleY, isInfantry(mech) ? 2 : selected.has(mech) ? 4.5 : 3.5, 0, Math.PI * 2);
     mapCtx.fillStyle = selected.has(mech) ? "#aaf2c9" : "#73988a";
     mapCtx.fill();
     mapCtx.lineWidth = 1.5;
@@ -4052,49 +4819,175 @@ function drawMinimap() {
   }
 }
 
+// Damaged (gapped) spans along the track, sorted front to back. Safe to call
+// before state exists (initial terrain build) — then the whole line is intact.
+function railGaps() {
+  const sections = state?.railSections;
+  if (!sections) return [];
+  return sections.filter((section) => section.hp <= 0)
+    .map((section) => [section.start, section.end]).sort((a, b) => a[0] - b[0]);
+}
+
+function railIntactSpans(gaps) {
+  const spans = [];
+  let cursor = 0;
+  for (const [start, end] of gaps) {
+    if (start > cursor) spans.push([cursor, start]);
+    cursor = Math.max(cursor, end);
+  }
+  if (cursor < railLength) spans.push([cursor, railLength]);
+  return spans;
+}
+
+function railSpanPoints(start, end, side = 0, step = 6) {
+  const points = [];
+  const count = Math.max(1, Math.ceil((end - start) / step));
+  for (let i = 0; i <= count; i++) {
+    const p = railPoint(start + (end - start) * i / count);
+    points.push(side
+      ? [p.x - Math.sin(p.angle) * 6 * side, p.y + Math.cos(p.angle) * 6 * side]
+      : [p.x, p.y]);
+  }
+  return points;
+}
+
+function paintRailWreck(surface, start, end) {
+  const span = end - start;
+  surface.save();
+  surface.lineJoin = "round";
+  const charred = railSpanPoints(start, end, 0, 5);
+  surface.beginPath();
+  charred.forEach(([x, y], i) => i ? surface.lineTo(x, y) : surface.moveTo(x, y));
+  surface.strokeStyle = "#1b1512aa";
+  surface.lineWidth = 34;
+  surface.stroke();
+  const count = Math.max(3, Math.floor(span / 12));
+  for (let i = 0; i < count; i++) {
+    const p = railPoint(start + span * (i + .5) / count);
+    const spread = (i % 2 ? 1 : -1) * (6 + (i * 37 % 16));
+    surface.save();
+    surface.translate(p.x - Math.sin(p.angle) * spread, p.y + Math.cos(p.angle) * spread);
+    surface.rotate(p.angle + (i % 3 - 1) * .7);
+    surface.fillStyle = i % 3 ? "#3a2f27" : "#6b5a48";
+    surface.fillRect(-4, -1.6, 8, 3.2);
+    surface.restore();
+  }
+  for (const [edge, dir] of [[start, 1], [end, -1]]) {
+    const p = railPoint(edge);
+    for (const side of [-1, 1]) {
+      const bx = p.x - Math.sin(p.angle) * 6 * side;
+      const by = p.y + Math.cos(p.angle) * 6 * side;
+      const ex = bx + Math.cos(p.angle) * 10 * dir - Math.sin(p.angle) * 4 * side;
+      const ey = by + Math.sin(p.angle) * 10 * dir + Math.cos(p.angle) * 4 * side;
+      surface.strokeStyle = "#241f1b";
+      surface.lineWidth = 4;
+      surface.beginPath(); surface.moveTo(bx, by); surface.lineTo(ex, ey); surface.stroke();
+      surface.strokeStyle = "#8d8478";
+      surface.lineWidth = 2;
+      surface.beginPath(); surface.moveTo(bx, by); surface.lineTo(ex, ey); surface.stroke();
+    }
+  }
+  surface.restore();
+}
+
 function paintRailway(surface, random) {
   function stroke(points, color, width) {
+    if (points.length < 2) return;
     surface.beginPath();
     points.forEach(([x, y], index) => index ? surface.lineTo(x, y) : surface.moveTo(x, y));
     surface.strokeStyle = color;
     surface.lineWidth = width;
     surface.stroke();
   }
-  surface.save();
-  surface.lineJoin = "round";
-  stroke(STATION_TRACK, "#5e483858", 40);
-  stroke(STATION_TRACK, "#292522a6", 30);
-  stroke(STATION_TRACK, "#7763508c", 23);
+  const gaps = railGaps();
+  const spans = railIntactSpans(gaps);
+  const inGap = (offset) => gaps.some(([start, end]) => offset >= start && offset <= end);
+
+  // Decoration is generated over the whole line with the seeded RNG in a fixed
+  // order, so intact stretches look identical on every rebuild; gaps only hide.
+  const stones = [];
   for (let offset = 0; offset < railLength; offset += 4) {
     const { x, y, angle: heading } = railPoint(offset);
     for (const side of [-1, 1]) {
       const spread = side * (11 + random() * 8);
-      surface.fillStyle = random() > .5 ? "#a2896d9e" : "#392c25bd";
-      surface.fillRect(x - Math.sin(heading) * spread, y + Math.cos(heading) * spread, 1 + random() * 2, 1.4);
+      const color = random() > .5 ? "#a2896d9e" : "#392c25bd";
+      const width = 1 + random() * 2;
+      stones.push({ x: x - Math.sin(heading) * spread, y: y + Math.cos(heading) * spread, width, color, offset });
     }
   }
+  const sleepers = [];
   for (let offset = 4; offset < railLength; offset += 9) {
     const { x, y, angle: heading } = railPoint(offset);
     const nx = -Math.sin(heading) * 10;
     const ny = Math.cos(heading) * 10;
-    stroke([[x - nx, y - ny], [x + nx, y + ny]], random() > .5 ? "#302921" : "#43392f", 3);
-    stroke([[x - nx, y - ny - 1.1], [x + nx, y + ny - 1.1]], "#a391765e", 1);
+    sleepers.push({
+      a: [x - nx, y - ny], b: [x + nx, y + ny],
+      color: random() > .5 ? "#302921" : "#43392f", offset,
+    });
+  }
+
+  surface.save();
+  surface.lineJoin = "round";
+  for (const [start, end] of spans) {
+    const bed = railSpanPoints(start, end, 0, 6);
+    stroke(bed, "#5e483858", 40);
+    stroke(bed, "#292522a6", 30);
+    stroke(bed, "#7763508c", 23);
+  }
+  for (const stone of stones) {
+    if (inGap(stone.offset)) continue;
+    surface.fillStyle = stone.color;
+    surface.fillRect(stone.x, stone.y, stone.width, 1.4);
+  }
+  for (const sleeper of sleepers) {
+    if (inGap(sleeper.offset)) continue;
+    stroke([sleeper.a, sleeper.b], sleeper.color, 3);
+    stroke([[sleeper.a[0], sleeper.a[1] - 1.1], [sleeper.b[0], sleeper.b[1] - 1.1]], "#a391765e", 1);
   }
   for (const side of [-1, 1]) {
-    const rail = railDistances.map((offset) => {
-      const { x, y, angle: heading } = railPoint(offset);
-      return [x - Math.sin(heading) * 6 * side, y + Math.cos(heading) * 6 * side];
-    });
-    stroke(rail, "#241f1b", 4.5);
-    stroke(rail, "#8d8478", 2.4);
-    stroke(rail.map(([x, y]) => [x, y - .7]), "#d4c3a9ac", .8);
+    for (const [start, end] of spans) {
+      const rail = railSpanPoints(start, end, side, 6);
+      stroke(rail, "#241f1b", 4.5);
+      stroke(rail, "#8d8478", 2.4);
+      stroke(rail.map(([x, y]) => [x, y - .7]), "#d4c3a9ac", .8);
+    }
   }
   surface.restore();
+  for (const [start, end] of gaps) paintRailWreck(surface, start, end);
 }
 
 function drawStation() {
   MISSION_ZONES.forEach(drawPlatform);
-  drawRailTraffic();
+}
+
+// Scenic-only human iron-ore processing complex at the east end of the tracks.
+// It is drawn with local canvas primitives, carries no collision or objective,
+// and hints at the upstream human power station that feeds the grid.
+function drawOreProcessingSite() {
+  const x = 2400;
+  const y = 470;
+  if (!terrainInView(x, y, 170)) return;
+  ctx.save();
+  ctx.translate(x, y);
+  plate([[-92, -30], [70, -30], [92, -8], [92, 34], [-92, 34]], "#2a2620", "#1a1512", 2);
+  plate([[-70, -22], [10, -22], [10, 22], [-70, 22]], "#5b5348", "#37332c", 2);
+  for (let seam = -64; seam < 8; seam += 16) rect(seam, -18, 1.5, 36, "#3f3a31");
+  rect(-58, -30, 14, 8, "#6d675b");
+  rect(-30, -30, 14, 8, "#6d675b");
+  for (const sx of [34, 62]) {
+    rect(sx - 12, -26, 24, 52, "#6a6357");
+    rect(sx - 12, -26, 24, 6, "#847c6d");
+    disk(sx, 26, 12, "#4a453d");
+  }
+  rect(6, -58, 12, 40, "#7a7264");
+  rect(4, -62, 16, 6, "#8d8478");
+  const drift = (state.time * 8) % 26;
+  glow("smoke", 12 + Math.sin(state.time) * 3, -66 - drift, 10 + drift * .4, .18, 1.4);
+  path([[-70, 22], [-96, 44], [-118, 62]], "#3a352d", 8);
+  path([[-70, 22], [-96, 44], [-118, 62]], "#8d8478", 2);
+  ctx.restore();
+  label(i18n.t("orePlant"), x - 36, y + 43, "#c9b79a");
+  label(i18n.t("orePlantHint"), x - 36, y + 60, "#8f8a7c");
 }
 
 function drawRailTraffic() {
@@ -4120,6 +5013,35 @@ function drawRailTraffic() {
         rect(x - 25, y - 28, 50, 5, "#171616");
         rect(x - 24, y - 27, 48 * train.hp / TRAIN_HULL, 3, "#ffad74");
       }
+    }
+  }
+}
+
+function drawRailDamage() {
+  const sections = state.railSections;
+  if (!sections || !sections.some((section) => section.hp <= 0)) return;
+  const repairing = new Map();
+  for (const unit of state.units) {
+    if (onField(unit) && unit.repair && unit.repair.progress > 0 && !repairing.has(unit.repair.section)) {
+      repairing.set(unit.repair.section, unit.repair);
+    }
+  }
+  for (const section of sections) {
+    if (section.hp > 0) continue;
+    const { x, y } = section;
+    if (!terrainInView(x, y, 60) || !isExplored(section)) continue;
+    const pulse = .5 + .5 * Math.sin(state.time * 4 + x * .05);
+    ring(x, y, 20, "rgba(255,140,90," + (.3 + pulse * .4).toFixed(3) + ")", 2);
+    if (section.flash > 0) glow("glow", x, y, 22, section.flash * 3);
+    const order = repairing.get(section);
+    if (order) {
+      const percent = clamp(order.progress / RAIL_REPAIR_TIME, 0, 1);
+      label(i18n.t("railRepairing") + " · " + i18n.number(Math.round(percent * 100)) + "%", x, y - 27, "#9fe2ff");
+      rect(x - 21, y - 17, 42, 4, "#141817");
+      rect(x - 21, y - 17, 42 * percent, 4, "#9fe2ff");
+    } else {
+      const cue = state.sabotageCue && state.sabotageCue.section === section && state.time < state.sabotageCue.until;
+      label(i18n.t(cue ? "railSabotage" : "railDamaged"), x, y - 27, cue ? "#ffd27c" : "#ff9d7c");
     }
   }
 }
@@ -4153,9 +5075,9 @@ function drawPlatform({ x, y }, index) {
 function drawLaunchSite() {
   const { x, y, radius } = LAUNCH_PAD;
   if (!terrainInView(x, y, 150)) return;
-  const active = state.mission === 1 && state.base && state.base.cargo !== null;
-  const loading = active && state.base.cargo > 0;
-  const lifting = active && state.base.cargo <= 0;
+  const active = state.mission === 1 && state.evacuation !== null;
+  const loading = active && state.evacuation > 0;
+  const lifting = active && state.evacuation <= 0;
   glow("shadow", x + 9, y + 13, radius * 1.5, .82, .58);
   ctx.save();
   ctx.translate(x, y);
@@ -4221,7 +5143,7 @@ function drawFriendly(unit) {
   let pose = unit;
   ctx.save();
   if (shift > .001) {
-    const infantry = unit.type === "infantry";
+    const infantry = isInfantry(unit);
     ctx.translate(shift * (infantry ? 5 : 2), -shift * 1.5);
     pose = { ...unit, angle: unit.angle + shift * .14, visualAngle: unit.visualAngle + shift * .23 };
     if (infantry) {
@@ -4229,7 +5151,7 @@ function drawFriendly(unit) {
       pose.lastMotion = state.time - .08;
     }
   }
-  if (unit.type === "infantry") drawInfantry(pose);
+  if (isInfantry(unit)) drawInfantry(pose);
   else if (unit.type === "transport") drawTransport(pose);
   else if (unit.type === "harvester") drawHarvester(pose);
   else drawUnit(pose, true);
@@ -4260,9 +5182,15 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   rect(0, 0, width, height, "#252823");
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, -x * scale * dpr, -y * scale * dpr);
+  // Rebuild the terrain only when rail damage changes; the seeded RNG keeps the
+  // rest of the map (and intact track) pixel-identical between rebuilds.
+  if (surveyed.railRevision !== state.railRevision) {
+    surveyed.railRevision = state.railRevision;
+    floorArt = terrain(terrainTexture);
+  }
   ctx.drawImage(floorArt, 0, 0, WORLD.w, WORLD.h);
   marsLighting.paintShadows(ctx, camera, walls, state.buildings, state.units, state.guards);
-  if (state.base?.yard.hp) {
+  if (state.base?.yard?.hp) {
     for (const field of state.base.solarFields) drawPowerCable(state.base, field);
   }
   drawDeposits();
@@ -4283,13 +5211,17 @@ function draw() {
   const { selected, units, guards, base } = state;
   if (base) drawFacilities(base);
   drawStation();
-  drawSubstationInfrastructure(ctx, SUBSTATIONS, terrainInView);
+  drawOreProcessingSite();
+  drawRailDamage();
+  drawSubstationInfrastructure(ctx, state.mission === 3 ? state.zones : SUBSTATIONS, terrainInView);
   drawLaunchSite();
   for (const unit of [...units, ...guards]) {
     if (unit.hp || unit.wreckAt === undefined) continue;
-    if (unit.type === "infantry") drawInfantryWreck(unit);
+    if (isInfantry(unit)) drawInfantryWreck(unit);
     else drawWreck(unit);
   }
+  // The passing cars cover wrecks on the track.
+  drawRailTraffic();
   drawParticles(true);
   drawDebris(false);
   for (const mech of selected) {
@@ -4300,7 +5232,7 @@ function draw() {
       ctx.setLineDash([]);
       ring(mech.target.x, mech.target.y, 8, "#b2edd5", 1.5);
     }
-    ring(mech.x, mech.y, mech.type === "infantry" ? 14 : 28, "#aaf2c9", 1.8);
+    ring(mech.x, mech.y, isInfantry(mech) ? 14 : 28, "#aaf2c9", 1.8);
   }
   for (const guard of guards) {
     if (onField(guard)) drawUnit(guard, false);
@@ -4310,12 +5242,10 @@ function draw() {
     if (!onField(unit)) return;
     drawFriendly(unit);
     if (unit.builder) {
-      disk(unit.x, unit.y, 10, "#26342b");
-      path([[unit.x - 5, unit.y], [unit.x + 5, unit.y]], "#ffba78", 2);
-      path([[unit.x, unit.y - 5], [unit.x, unit.y + 5]], "#ffba78", 2);
       label(i18n.t("builder"), unit.x, unit.y + 38, "#ffba78");
     }
     if (unit.scout) label(i18n.t("yardScout"), unit.x, unit.y + 26, "#aaf2c9");
+    if (unit.type === "engineer") label(i18n.t("engineer"), unit.x, unit.y + 26, "#9fe2ff");
   });
   for (const { a, b, color, age } of state.shots) {
     const fade = 1 - age / .17;
@@ -4335,6 +5265,7 @@ function draw() {
   drawStructureDamage();
   drawWindblownDebris();
   marsLighting.paintSun(ctx, camera, WORLD);
+  marsLighting.paintFlare(ctx, camera, WORLD, state.units, VISION_RADIUS);
   ctx.drawImage(mapFog, 0, 0, WORLD.w, WORLD.h);
   marsLighting.paintSun(ctx, camera, WORLD, true);
   drawPatrol();
@@ -4346,7 +5277,8 @@ function draw() {
       const station = state.mission === 2;
       const labelX = station && index === 0 ? zone.x - 24 : zone.x;
       const labelY = station ? zone.y + (index === 0 ? -62 : 62) : zone.y - zone.radius - 10;
-      label(i18n.t(station ? "zoneObjective" : "substation") + " " + i18n.number(index + 1),
+      label(i18n.t(station ? "zoneObjective" : "substation") + " " + i18n.number(index + 1) +
+        (!station && held >= 1 ? " · +" + i18n.number(SUBSTATION_POWER) : ""),
         labelX, labelY, held >= 1 ? "#aaf2c9" : "#ffcf91");
     }
   }
@@ -4439,9 +5371,11 @@ function togglePatrol() {
 }
 
 function attackSelected(point) {
+  const rail = railSectionAt(point, 36);
   const target = state.guards.find((guard) => guard.hp && distance(guard, point) < 27 && isExplored(guard)) ||
     trainTargetAt(point) ||
-    state.buildings.find((site) => inObstacle(point, site, 12) && isExplored(site.structure))?.structure;
+    state.buildings.find((site) => inObstacle(point, site, 12) && isExplored(site.structure))?.structure ||
+    (rail && isExplored(rail) && rail.hp > 0 ? rail : null);
   if (!target && !isExplored(point)) return;
   for (const unit of state.selected) {
     if (!canAttack(unit)) continue;
@@ -4546,6 +5480,16 @@ function handleMapClick(world, pointerType, scale) {
     attackSelected(world);
   } else {
     if (state.base && distance(state.base, world) < 42 && startHarvest(null)) return;
+    if (issueRepairAt(world)) return;
+    const site = state.buildings.find((building) => building.structure.hp > 0 &&
+      (building.type === "yard" || FACILITIES[building.type] || (building.type === "relay" && state.base?.captured)) &&
+      inObstacle(world, building, 6));
+    if (site) {
+      if (site.type === "outpost" && startOutpostHaul()) return;
+      selectUnits([], true, site.structure);
+      return;
+    }
+    if (state.selectedBuilding) selectUnits([]);
     moveSelection({
       x: clamp(world.x, 16, WORLD.w - 16),
       y: clamp(world.y, 16, WORLD.h - 16),
@@ -4568,8 +5512,15 @@ ui["relay-button"].addEventListener("click", () => {
   canvas.focus({ preventScroll: true });
 });
 
+ui["pack-yard"].addEventListener("click", () => {
+  gameAudio.activate();
+  packYard();
+  canvas.scrollIntoView({ block: "nearest" });
+  canvas.focus({ preventScroll: true });
+});
+
 ui["deploy-yard"].addEventListener("click", () => {
-  if (state.base || state.result) return;
+  if (state.base?.yard || state.result || !state.player.builder || !onField(state.player)) return;
   if (state.yardPreview) {
     cancelPlacement();
     return;
@@ -4588,11 +5539,13 @@ ui["confirm-placement"].addEventListener("click", () => {
 ui["manual-fire"].addEventListener("click", () => {
   gameAudio.activate();
   toggleAim();
+  if (state.aiming) canvas.scrollIntoView({ block: "nearest" });
   canvas.focus({ preventScroll: true });
 });
 ui.patrol.addEventListener("click", () => {
   gameAudio.activate();
   togglePatrol();
+  if (state.patrolDraft) canvas.scrollIntoView({ block: "nearest" });
   canvas.focus({ preventScroll: true });
 });
 ui["repair-solar"].addEventListener("click", repairSolar);
@@ -4683,10 +5636,28 @@ minimap.addEventListener("keydown", (event) => {
     y: clamp(camera.y + camera.height * (.5 + direction[1] * .33) / camera.scale, 0, WORLD.h),
   });
 });
-ui["launch-cargo"].addEventListener("click", prepareLaunch);
 
 window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
+  if (!state.banterEnabled && !state.result && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      event.target !== ui.language && !event.target?.closest?.("input, textarea, select, [contenteditable]")) {
+    if (event.repeat && banterCheatProgress > 0 && key === BANTER_CHEAT[banterCheatProgress - 1]) {
+      event.preventDefault();
+      return;
+    }
+    if (!event.repeat && key === BANTER_CHEAT[banterCheatProgress]) {
+      banterCheatProgress++;
+      if (banterCheatProgress === BANTER_CHEAT.length) {
+        state.banterEnabled = true;
+        banterCheatProgress = 0;
+        gameAudio.activate();
+        state.nextBanter = state.time;
+      }
+      event.preventDefault();
+      return;
+    }
+    if (!event.repeat && key !== "shift") banterCheatProgress = 0;
+  }
   if (key === "f" && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey && event.target !== ui.language) {
     toggleAim();
     return;

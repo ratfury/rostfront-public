@@ -1,73 +1,24 @@
 "use strict";
 
 const substationImage = new Image();
-substationImage.src = "assets/umspannwerk.webp";
+substationImage.src = "assets/umspannwerk-gebaeude.webp";
 
 function substationSpriteBounds({ x, y }) {
   const w = 145;
-  const h = w * 316 / 620;
+  const h = w * 311 / 640;
   return { x: x - w / 2, y: y + 29 - h, w, h };
 }
 
-function drawSubstationFoundation(ctx, { x, y }) {
+function drawSubstationShadow(ctx, { x, y }) {
   ctx.save();
-  ctx.translate(x, y);
-  ctx.save();
-  ctx.translate(4, 25);
+  ctx.translate(x + 5, y + 23);
   ctx.scale(1, .32);
-  const shadow = ctx.createRadialGradient(0, 0, 28, 0, 0, 108);
-  shadow.addColorStop(0, "#211810ac");
-  shadow.addColorStop(.68, "#261a1380");
-  shadow.addColorStop(1, "#261a1300");
-  ctx.fillStyle = shadow;
-  ctx.fillRect(-108, -108, 216, 216);
-  ctx.restore();
-
-  // The concrete lip meets the soil below the six feet in the sprite.
-  ctx.beginPath();
-  ctx.moveTo(-80, 31);
-  ctx.lineTo(-69, 39);
-  ctx.lineTo(69, 39);
-  ctx.lineTo(80, 31);
-  ctx.lineTo(76, 39);
-  ctx.lineTo(67, 45);
-  ctx.lineTo(-67, 45);
-  ctx.lineTo(-76, 39);
-  ctx.closePath();
-  ctx.fillStyle = "#53463a";
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.moveTo(-80, 31);
-  ctx.lineTo(-75, 12);
-  ctx.lineTo(-64, 6);
-  ctx.lineTo(64, 6);
-  ctx.lineTo(75, 12);
-  ctx.lineTo(80, 31);
-  ctx.lineTo(69, 39);
-  ctx.lineTo(-69, 39);
-  ctx.closePath();
-  const concrete = ctx.createLinearGradient(0, 8, 0, 39);
-  concrete.addColorStop(0, "#65584b");
-  concrete.addColorStop(1, "#96816a");
-  ctx.fillStyle = concrete;
-  ctx.fill();
-  ctx.strokeStyle = "#6b5947";
-  ctx.lineWidth = 1.1;
-  ctx.stroke();
-
-  ctx.fillStyle = "#c0a18488";
-  ctx.fillRect(-65, 38, 130, 1.5);
-  for (const foot of [-63, -38, -14, 14, 40, 63]) {
-    ctx.fillStyle = "#3e3128b3";
-    ctx.beginPath();
-    ctx.ellipse(foot, 27, 8, 3.8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#504237";
-    ctx.fillRect(foot - 5, 25, 10, 4);
-    ctx.fillStyle = "#8b7964";
-    ctx.fillRect(foot - 4, 28, 8, 1);
-  }
+  const shade = ctx.createRadialGradient(0, 0, 12, 0, 0, 94);
+  shade.addColorStop(0, "#211810ac");
+  shade.addColorStop(.64, "#261a1380");
+  shade.addColorStop(1, "#261a1300");
+  ctx.fillStyle = shade;
+  ctx.fillRect(-94, -94, 188, 188);
   ctx.restore();
 }
 
@@ -76,15 +27,16 @@ function drawSubstationInfrastructure(ctx, sites, visible) {
   ctx.lineCap = "round";
 
   for (const site of sites) {
-    if (visible(site.x, site.y, 160)) drawSubstationFoundation(ctx, site);
+    if (visible(site.x, site.y, 160)) drawSubstationShadow(ctx, site);
   }
 
   for (const [index, site] of sites.entries()) {
     const next = sites[(index + 1) % sites.length];
     if (!visible(site.x, site.y, 160) && !visible(next.x, next.y, 160)) continue;
     const side = Math.sign(next.x - site.x);
-    const from = { x: site.x + side * 56, y: site.y + 32 };
-    const to = { x: next.x - side * 56, y: next.y + 32 };
+    const connected = site.held >= 1 && next.held >= 1;
+    const from = { x: site.x + side * 59, y: site.y + 20 };
+    const to = { x: next.x - side * 59, y: next.y + 20 };
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const length = Math.hypot(dx, dy);
@@ -102,7 +54,7 @@ function drawSubstationInfrastructure(ctx, sites, visible) {
       ctx.strokeStyle = "#201c1a";
       ctx.stroke();
       ctx.lineWidth = 1.6;
-      ctx.strokeStyle = "#a78970";
+      ctx.strokeStyle = connected ? "#83c6b0" : "#a78970";
       ctx.stroke();
     }
   }

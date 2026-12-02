@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101416">
-  <meta name="description" data-i18n-content="description" content="Futuristische Browser-Mission. Steuere einen Kampfroboter und sichere Außenposten 07.">
+  <meta name="description" data-i18n-content="description" content="Futuristische Browser-Mission. Steuere außerirdische Kampfroboter und erobere Außenposten 07.">
   <title>Rostfront · Außenposten 07</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="i18n.js"></script>
@@ -40,17 +40,8 @@
           <span><i></i> <span data-i18n="map">TAKTISCHE KARTE</span></span><span data-i18n="miningSector">MINENSEKTOR</span>
         </div>
         <canvas id="battlefield" tabindex="0" aria-label="Taktische Karte. Einheiten anklicken oder Auswahlrahmen ziehen. Auf Gelände klicken, um sie zu bewegen." data-i18n-label="canvasLabel"><span data-i18n="canvasFallback">Dieses Spiel benötigt Canvas.</span></canvas>
-        <button id="relay-button" class="relay-button" type="button" data-i18n="relayButton" hidden>Zum Relais</button>
-        <button id="clear-selection" class="relay-button clear-selection" type="button" data-i18n="clearSelection" aria-keyshortcuts="Escape" hidden>Auswahl aufheben</button>
-        <button id="manual-fire" class="relay-button fire-button" type="button" data-i18n="manualFire" aria-keyshortcuts="F" aria-pressed="false" hidden>Feuerbefehl</button>
-        <button id="patrol" class="relay-button patrol-button" type="button" data-i18n="patrol" aria-keyshortcuts="P" aria-pressed="false" hidden>Patrouille</button>
         <p id="patrol-hint" class="patrol-hint" role="status" hidden></p>
         <p id="banter-caption" class="banter-caption" role="status" hidden></p>
-        <button id="unload" class="relay-button unload-button" type="button" hidden>Infanterie ausladen</button>
-        <div class="placement-actions">
-          <button id="cancel-placement" class="outline" type="button" aria-keyshortcuts="Escape" data-i18n="cancelPlacement" hidden>Platzierung abbrechen</button>
-          <button id="confirm-placement" class="outline" type="button" data-i18n="confirmPlacement" hidden>Bau bestätigen</button>
-        </div>
         <span class="coordinates" aria-hidden="true" data-i18n="coordinates">N ↑ / SEKTOR 07</span>
         <canvas id="minimap" width="264" height="149" tabindex="0" aria-label="Minikarte. Tippe auf die Karte oder nutze die Pfeiltasten, um die Ansicht zu verschieben." data-i18n-label="minimap"></canvas>
         <div id="result" class="result" hidden>
@@ -63,11 +54,12 @@
         </div>
       </section>
 
-      <aside class="panel" aria-label="Missionsdaten" data-i18n-label="missionData">
+      <aside class="panel mission-panel" aria-label="Missionsdaten" data-i18n-label="missionData">
         <div class="brief">
           <p class="eyebrow"><span class="accent" aria-hidden="true">◆</span> <span data-i18n="objective">MISSIONSZIEL</span></p>
           <h2 id="objective-title" data-i18n="deployYard">Bauhof errichten</h2>
           <p id="objective-detail" data-i18n="deployBrief">Fahre den Bau-Mech auf freie Fläche und verwandle ihn in einen Bauhof.</p>
+          <p id="status" class="status" role="status" data-i18n="ready">Bereit zum Vorrücken.</p>
         </div>
         <div class="readouts">
           <div>
@@ -81,20 +73,37 @@
             <div class="meter-label capture-label"><span id="capture-label" data-i18n="capture">Einnahme</span><strong id="capture-value">0%</strong></div>
             <progress id="capture" aria-label="Einnahme" data-i18n-label="capture" max="100" value="0"></progress>
           </div>
+          <button type="button" class="outline" id="deploy-yard" data-i18n="deployYard" aria-pressed="false">Bauhof errichten</button>
+          <button type="button" class="outline" id="pack-yard" data-i18n="packYard" hidden>Bauhof einklappen</button>
         </div>
-        <p id="status" class="status" role="status" data-i18n="ready">Bereit zum Vorrücken.</p>
-        <button type="button" class="outline" id="deploy-yard" data-i18n="deployYard" aria-pressed="false">Bauhof errichten</button>
-        <section id="base-controls" class="base-controls" aria-label="Basissteuerung" data-i18n-label="baseControls" hidden>
-          <div class="base-resources">
+        <div class="unit-actions">
+          <button id="relay-button" class="outline" type="button" data-i18n="relayButton" hidden>Zum Relais</button>
+          <button id="clear-selection" class="outline" type="button" data-i18n="clearSelection" aria-keyshortcuts="Escape" hidden>Auswahl aufheben</button>
+          <button id="manual-fire" class="outline" type="button" data-i18n="manualFire" aria-keyshortcuts="F" aria-pressed="false" hidden>Feuerbefehl</button>
+          <button id="patrol" class="outline" type="button" data-i18n="patrol" aria-keyshortcuts="P" aria-pressed="false" hidden>Patrouille</button>
+          <button id="unload" class="outline" type="button" hidden>Infanterie ausladen</button>
+          <div class="placement-actions">
+            <button id="cancel-placement" class="outline" type="button" aria-keyshortcuts="Escape" data-i18n="cancelPlacement" hidden>Platzierung abbrechen</button>
+            <button id="confirm-placement" class="outline" type="button" data-i18n="confirmPlacement" hidden>Bau bestätigen</button>
+          </div>
+        </div>
+        <div id="base-resources" class="base-resources" hidden>
+          <div class="resource-readouts">
             <div class="meter-label"><span data-i18n="iron">Eisen</span><strong id="iron-value">0</strong></div>
             <div class="meter-label"><span data-i18n="minerals">Mineralien</span><strong id="minerals-value">0</strong></div>
             <div class="meter-label"><span data-i18n="power">Strom (Verbrauch / Erzeugung)</span><strong id="power-value">0 / 0</strong></div>
             <div class="meter-label" id="relay-health-row" hidden><span data-i18n="relayIntegrity">Relais intakt</span><strong id="relay-health-value">100%</strong></div>
+          </div>
+          <div class="base-maintenance">
+            <p id="power-status" class="storage-status" role="status" hidden></p>
             <p id="storage-status" class="storage-status" role="status" hidden></p>
+            <p id="outpost-status" class="storage-status" hidden></p>
             <button type="button" class="outline" id="repair-solar" hidden></button>
             <button type="button" class="outline" id="demolish-buildings" aria-pressed="false" hidden>Gebäude abreißen</button>
             <button type="button" class="outline" id="confirm-demolition" hidden></button>
           </div>
+        </div>
+        <section id="base-controls" class="base-controls" aria-label="Basissteuerung" data-i18n-label="baseControls" hidden>
           <div class="tower-upgrades" id="tower-upgrades" hidden>
             <h3 data-i18n="towerUpgrade">Wachturm aufrüsten</h3>
             <button type="button" class="outline" id="tower-flak"></button>
@@ -122,8 +131,13 @@
               <img src="assets/rohstofflager.webp" alt="">
               <span class="build-name" id="build-storage-name"></span><span class="build-detail" id="build-storage-detail"></span>
             </button>
-            <button type="button" class="outline build-choice tower-choice" id="build-tower">
+            <button type="button" class="outline build-choice" id="build-tower">
+              <img src="assets/wachturm-basis.webp" alt="">
               <span class="build-name" id="build-tower-name"></span><span class="build-detail" id="build-tower-detail"></span>
+            </button>
+            <button type="button" class="outline build-choice" id="build-outpost" hidden>
+              <img src="assets/foerderstuetzpunkt.webp" alt="">
+              <span class="build-name" id="build-outpost-name"></span><span class="build-detail" id="build-outpost-detail"></span>
             </button>
             <button type="button" class="outline build-choice" id="produce-mech">
               <img src="assets/kampfmech.webp" alt="">
@@ -132,6 +146,10 @@
             <button type="button" class="outline build-choice" id="produce-infantry">
               <img src="assets/infantry.webp" alt="">
               <span class="build-name" id="produce-infantry-name"></span><span class="build-detail" id="produce-infantry-detail"></span>
+            </button>
+            <button type="button" class="outline build-choice" id="produce-engineer">
+              <img src="assets/engineer.webp" alt="">
+              <span class="build-name" id="produce-engineer-name"></span><span class="build-detail" id="produce-engineer-detail"></span>
             </button>
             <button type="button" class="outline build-choice" id="produce-transport">
               <img src="assets/truppentransporter.webp" alt="">
@@ -144,7 +162,6 @@
             <button type="button" class="outline" id="produce-weapons">
               <span class="build-name" id="produce-weapons-name"></span><span class="build-detail" id="produce-weapons-detail"></span>
             </button>
-            <button type="button" class="outline" id="launch-cargo"></button>
           </div>
           <p id="unit-hint" class="unit-hint" data-i18n="transportHint" hidden>Wähle Infanterie aus und tippe auf einen Transporter, um sie einzuladen.</p>
           <p id="harvest-hint" class="unit-hint" data-i18n="harvestHint" hidden></p>
